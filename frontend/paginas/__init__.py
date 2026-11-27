@@ -36,6 +36,11 @@ def version_datos(info: dict) -> str:
     return f"{info.get('motor')}|{info.get('ultima_semana')}|{ing.get('fecha')}"
 
 
+def fichas(sv) -> dict:
+    """Fichas de los indicadores por id (docs/fichas_kpi.json, a través del servicio)."""
+    return {f["id"]: f for f in sv.fichas()}
+
+
 # El prefijo "_" en _sv evita que Streamlit intente calcular el hash del módulo del servicio.
 @st.cache_data(show_spinner=False)
 def resumen(_sv, nombre, semana, version) -> dict:

@@ -53,7 +53,7 @@ def _estado_base(servicio):
         ult = i.get("ultima_ingesta")
         carga = f"{_fecha(ult['fecha'])} ({ult['estado']})" if ult else T.DC["sin_carga"]
         reg = i.get("registros", {})
-        st.markdown("🗄️ " + T.DC["base"].format(
+        st.markdown(T.DC["base"].format(
             motor=i["motor"], observaciones=f"{reg.get('observaciones_semanales', 0):,}",
             predicciones=f"{reg.get('predicciones', 0):,}", carga=carga, version=i.get("version_modelo", T.SIN_DATO)))
         with st.expander(T.DC["base_detalle"]):
@@ -82,11 +82,11 @@ def _mostrar_chequeos(mensajes):
         frase = resto[:1].upper() + resto[1:]
         texto = f"**{T.DC['chequeos'][_clase_chequeo(m)]}.** {frase}"
         if prefijo == "ERROR":
-            st.error("✖ " + texto)
+            st.error("Error. " + texto)
         elif prefijo == "AVISO":
-            st.warning("⚠ " + texto)
+            st.warning("Aviso. " + texto)
         else:
-            st.success("✔ " + texto)
+            st.success("Correcto. " + texto)
 
 
 def _anotar_rechazo(contenido, nombre, mensajes):
@@ -127,14 +127,14 @@ def _tarjeta_resultado():
     if not r:
         return
     if not r.get("ok"):
-        st.error("✖ " + T.DC["fallo"].format(mensaje=r.get("mensaje", "")))
+        st.error(T.DC["fallo"].format(mensaje=r.get("mensaje", "")))
         return
     if r.get("solo_ejemplo"):
         st.info(r["mensaje"])
         return
     res = r.get("resumen")
     if not res:
-        st.success("✔ " + r.get("mensaje", ""))
+        st.success(r.get("mensaje", ""))
         semana = r["semana"]
     else:
         semana = r["semana"]
@@ -146,11 +146,11 @@ def _tarjeta_resultado():
         banner("rojo" if u else "ambar" if n else "verde", T.semana_larga(semana), frase, res.get("titular", ""))
         cambio = res.get("cambio_estado_modelo")
         if cambio:
-            st.warning("🟠 " + T.DC["cambio_modelo"].format(texto=cambio["texto"]))
+            st.warning(T.DC["cambio_modelo"].format(texto=cambio["texto"]))
     a, b, _ = st.columns([1, 1, 3])
-    a.button(T.DC["ver_alertas"], type="primary", use_container_width=True, key="c2_ver_alertas",
+    a.button(T.DC["ver_alertas"], type="primary", width="stretch", key="c2_ver_alertas",
              on_click=_ir, args=(T.PAGINA_TRAS_VER_ALERTAS, semana))
-    b.button(T.DC["que_hacer"], use_container_width=True, key="c2_que_hacer",
+    b.button(T.DC["que_hacer"], width="stretch", key="c2_que_hacer",
              on_click=_ir, args=(T.PAGINA_TRAS_QUE_HACER, semana))
 
 
@@ -187,7 +187,7 @@ def _subir(servicio, ultima):
 def _reemplazo(servicio, ultima):
     with st.expander(T.DC["reemplazar_titulo"]):
         semana = T.semana_corta(ultima).lower()
-        st.warning("⚠ " + T.DC["reemplazar_aviso"].format(semana=semana))
+        st.warning(T.DC["reemplazar_aviso"].format(semana=semana))
         serie = st.session_state.get(_SERIE, 0)
         archivo = st.file_uploader(T.DC["reemplazar_subir"], type=["csv"], key=f"c2_reemplazo_{serie}")
         confirmado = st.checkbox(T.DC["reemplazar_confirmar"].format(semana=semana), key=f"c2_confirmo_{serie}")
@@ -244,7 +244,7 @@ def render(servicio):
     _estado_base(servicio)
     ultima = servicio.ultima_semana()
     esperada = T.semana_siguiente(ultima)
-    st.info("📅 " + T.DC["esperada"].format(semana=T.semana_larga(esperada).removeprefix("Semana "), iso=esperada))
+    st.info(T.DC["esperada"].format(semana=T.semana_larga(esperada).removeprefix("Semana "), iso=esperada))
     _tarjeta_resultado()
     _subir(servicio, ultima)
     st.divider()

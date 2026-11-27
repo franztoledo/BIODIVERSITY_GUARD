@@ -1,42 +1,94 @@
 """Inicio: qué pasa esta semana y a quién atender primero."""
 from html import escape
 
+import numpy as np
 import plotly.graph_objects as go
 import streamlit as st
 
 import estilos as E
 import paginas as P
+import textos as T
 
 # Se muestra al pasar por el signo de pregunta; aquí sí van los términos técnicos.
-AYUDA_SEMAFORO = ("Resume tres indicadores: municipios en alerta frente a la capacidad de atención (alertas_vs_capacidad), "
-                  "nivel de focos (nivel_focos) y deforestación reciente (DETER). Se muestra el peor de los tres.")
+AYUDA_SEMAFORO = ("Lo deciden el nivel de focos (nivel_focos), los municipios en alerta frente a la capacidad de atención "
+                  "(alertas_vs_capacidad), la deforestación reciente (DETER) y la presencia de municipios urgentes. Con un urgente "
+                  "o más, como mínimo es ámbar. Es rojo si alguno de los tres indicadores está en rojo.")
 AYUDA_MAPA = ("Municipio en alerta: el modelo espera un nivel de focos Muy elevado (regla de alerta con factor k). "
               "Urgente: además, el nivel observado ya es Muy elevado.")
 
+# Modos de color del mapa
+POR_ALERTAS, POR_FOCOS, POR_RIESGO = "Alertas", "Focos esperados a 7 días (F1)", "Riesgo de fuego (F2)"
+MODOS_MAPA = [POR_ALERTAS, POR_FOCOS, POR_RIESGO]
 
-def mapa(d, alto=600, centrar=False):
-    """Mapa con los urgentes grandes, rojos y con borde, los demás en alerta en ámbar y el resto en gris suave."""
+
+def banner_capacidad(sv, kpis, r):
+    """Aviso cuando las alertas superan la capacidad: ámbar o rojo según el estado del indicador. Devuelve True si lo dibujó."""
+    estado = kpis.get("alertas_vs_capacidad", {}).get("estado")
+    if estado not in ("ambar", "rojo"):
+        return False
+    rango = P.fichas(sv)["alertas_vs_capacidad"]["umbral"][estado]
+    titulo = "Se supera la capacidad de respuesta" if estado == "ambar" else "Se supera con mucho la capacidad de respuesta"
+    E.banner(estado, f"{r['mensaje_capacidad']} Rango {'ámbar' if estado == 'ambar' else 'rojo'}: {rango.lower()}.", titulo)
+    return True
+
+
+def _trazas_alertas(d):
+    urgente = d["nivel"] == "Urgente"
+    atencion = d["es_alerta"] & ~urgente
+    return [("Resto de municipios", d[~urgente & ~atencion], dict(color=E.MAPA_RESTO, size=7, opacity=0.7), True),
+            ("En atención", d[atencion], dict(color=E.MAPA_ATENCION, size=13, opacity=0.95), True),
+            ("borde", d[urgente], dict(color=E.MAPA_BORDE, size=23, opacity=1.0), False),  # círculo oscuro debajo que hace de borde
+            ("Urgente", d[urgente], dict(color=E.MAPA_URGENTE, size=17, opacity=1.0), True)]
+
+
+def _trazas_focos(d):
+    """Un solo grupo coloreado por focos esperados; la escala es logarítmica porque pocos municipios concentran muchos focos."""
+    g = d.sort_values("focos_7d")
+    tope = max(float(g["focos_7d"].max()), 1.0)
+    marcas = [x for x in (0, 1, 3, 10, 30, 100, 300) if x <= tope]
+    valores = np.log1p(g["focos_7d"].clip(lower=0))
+    marker = dict(color=valores, colorscale="YlOrRd", cmin=0, cmax=float(np.log1p(tope)), size=7 + 2 * valores, opacity=0.9,
+                  colorbar=dict(title=dict(text="Focos en 7 días", side="right"), tickvals=[float(np.log1p(x)) for x in marcas],
+                                ticktext=[str(x) for x in marcas], thickness=14))
+    return [("Focos esperados", g, marker, True)]
+
+
+def _trazas_riesgo(d):
+    return [(c, d[d["clase_riesgo"] == c], dict(color=color, size=13 if c == "Crítico" else 9, opacity=0.9), True)
+            for c, color in [(k, E.MAPA_CLASES[k]) for k in ("Sin dato", "Bajo", "Moderado", "Alto", "Crítico")]]
+
+
+def _leyenda(d, modo):
+    if modo == POR_ALERTAS:
+        E.leyenda([E.punto(E.MAPA_URGENTE, "Urgente (grande, rojo con borde)", 18, f"border:3px solid {E.MAPA_BORDE}"),
+                   E.punto(E.MAPA_ATENCION, "En atención (ámbar)"), E.punto(E.MAPA_RESTO, "Resto de municipios (gris)", 9)])
+    elif modo == POR_RIESGO:
+        cuenta = d["clase_riesgo"].value_counts()
+        E.leyenda([E.punto(color, f"{c}: {cuenta.get(c, 0):,}") for c, color in E.MAPA_CLASES.items()
+                   if c != "Sin dato" or cuenta.get(c, 0)])
+    else:
+        st.caption("Color y tamaño según los focos esperados en 7 días: de amarillo (pocos) a rojo oscuro (muchos). "
+                   "La escala está a la derecha del mapa.")
+
+
+def mapa(d, alto=600, centrar=False, modo=POR_ALERTAS):
+    """Mapa de municipios coloreado por alertas, por focos esperados (Frente 1) o por riesgo de fuego (Frente 2)."""
     d = d.dropna(subset=["lat", "lon"])
     if d.empty:
         st.info("No hay municipios para dibujar en el mapa con esta selección.")
         return
-    urgente = d["nivel"] == "Urgente"
-    atencion = d["es_alerta"] & ~urgente
-    grupos = [("Resto de municipios", d[~urgente & ~atencion], E.MAPA_RESTO, 7, 0.7, True),
-              ("En atención", d[atencion], E.MAPA_ATENCION, 13, 0.95, True),
-              ("borde", d[urgente], E.MAPA_BORDE, 23, 1.0, False),  # círculo oscuro debajo que hace de borde
-              ("Urgente", d[urgente], E.MAPA_URGENTE, 17, 1.0, True)]
+    grupos = {POR_ALERTAS: _trazas_alertas, POR_FOCOS: _trazas_focos, POR_RIESGO: _trazas_riesgo}[modo](d)
     f = go.Figure()
-    for nombre, g, color, tam, opacidad, visible in grupos:
+    for nombre, g, marker, visible in grupos:
         if g.empty:
             continue
-        datos = g[["municipio", "uf", "nivel", "focos_7d", "accion"]].to_numpy()
+        datos = g[["municipio", "uf", "nivel", "focos_7d", "accion", "clase_riesgo"]].to_numpy()
         f.add_trace(go.Scattermap(
-            lat=g["lat"], lon=g["lon"], mode="markers", name=nombre, showlegend=False,
-            marker=dict(size=tam, color=color, opacity=opacidad), customdata=datos,
+            lat=g["lat"], lon=g["lon"], mode="markers", name=nombre, showlegend=False, marker=marker, customdata=datos,
             hovertemplate=None if not visible else
             "<b>%{customdata[0]} (%{customdata[1]})</b><br>%{customdata[2]}<br>"
-            "Focos de calor esperados en 7 días: %{customdata[3]:.1f}<br>%{customdata[4]}<extra></extra>",
+            "Focos de calor esperados en 7 días: %{customdata[3]:.1f}<br>Riesgo de fuego: %{customdata[5]}<br>"
+            "%{customdata[4]}<extra></extra>",
             hoverinfo="skip" if not visible else None))
     if centrar:
         centro = dict(lat=float(d["lat"].mean()), lon=float(d["lon"].mean()))
@@ -46,36 +98,60 @@ def mapa(d, alto=600, centrar=False):
         centro, zoom = dict(lat=-6.5, lon=-57.0), 3.7
     f.update_layout(map=dict(style="carto-positron", center=centro, zoom=zoom), height=alto,
                     margin=dict(t=0, b=0, l=0, r=0), hoverlabel=dict(font_size=15))
-    punto = ("<span><i style='width:{t}px;height:{t}px;background:{c};{b}'></i>{n}</span>").format
-    st.markdown("<div class='bg-leyenda'>"
-                + punto(t=18, c=E.MAPA_URGENTE, b=f"border:3px solid {E.MAPA_BORDE}", n="🚨 Urgente (grande, rojo con borde)")
-                + punto(t=13, c=E.MAPA_ATENCION, b="", n="⚠️ En atención (ámbar)")
-                + punto(t=9, c=E.MAPA_RESTO, b="", n="Resto de municipios (gris)")
-                + "</div>", unsafe_allow_html=True)
+    _leyenda(d, modo)
     st.plotly_chart(f, width="stretch", config={"scrollZoom": False, "displaylogo": False})
 
 
+def _dos_pronosticos(r, semana_anterior_texto):
+    def tarjeta(titulo, pares, detalle):
+        cifras = "".join(f"<div><div class='va'>{escape(v)}</div><div class='et'>{escape(t)}</div></div>" for v, t in pares)
+        return (f"<div class='bg-tarjeta' style='--c:#1F5A8C'><div class='ti'>{escape(titulo)}</div>"
+                f"<div class='bg-par'>{cifras}</div><div class='de'>{escape(detalle)}</div></div>")
+
+    sin = r.get("n_riesgo_sin_dato", 0)
+    st.subheader("Los dos pronósticos")
+    E.tarjetas([
+        tarjeta(T.FRENTE1, [(E.numero(r["focos_7d_total"]), "focos de calor en 7 días"),
+                            (E.numero(r["focos_30d_total"]), "focos de calor en 30 días")], semana_anterior_texto),
+        tarjeta(T.FRENTE2, [(E.numero(r["n_riesgo_critico"]), "municipios en riesgo Crítico"),
+                            (E.numero(r["n_riesgo_alto"]), "municipios en riesgo Alto")],
+                "Clase de riesgo de fuego por municipio." + (f" {sin} municipios sin dato." if sin else "")),
+    ])
+
+
 def _cifras(r):
-    cambio = r.get("cambio_vs_semana_anterior") or {}
     urg = r["n_urgentes"]
     ate = r.get("n_atencion", r["n_alertas"] - urg)
-    dif = cambio.get("focos_7d_total")
-    if dif is None:
-        det_focos = "Sin semana anterior para comparar."
-    elif dif == 0:
-        det_focos = "Igual que la semana anterior."
-    else:
-        det_focos = f"{abs(dif):,} {'más' if dif > 0 else 'menos'} que la semana anterior."
     defo = r["deforestacion"]
     valor_defo = "Sin dato" if defo["valor"] is None else f"{E.numero(defo['valor'])} ha"
     E.tarjetas([
         E.tarjeta("Municipios urgentes", urg, "rojo" if urg else "verde", "Actuar hoy." if urg else "Ninguno esta semana."),
         E.tarjeta("Municipios en atención", ate, "ambar" if ate else "verde",
                   "En alerta, sin ser urgentes. Vigilar a diario." if ate else "Ninguno esta semana."),
-        E.tarjeta("Focos de calor esperados en 7 días", E.numero(r["focos_7d_total"]), None, det_focos),
         E.tarjeta("Deforestación reciente (satélite DETER)", valor_defo, defo["estado"],
                   "Superficie observada en la semana. No es un pronóstico."),
     ])
+
+
+def _aparte(sv, semana, kpis):
+    """Señales y confianza del modelo: se muestran con su color, pero no deciden el semáforo general."""
+    st.subheader("Señales de contexto")
+    st.caption("Se muestran aparte: no deciden el semáforo general.")
+    ids = dict(T.GRUPOS)["Señales de contexto"]
+    E.tarjetas([E.tarjeta(T.NOMBRES[i], E.valor_kpi(i, kpis[i]["valor"]), kpis[i]["estado"], kpis[i]["lectura"])
+                for i in ids if i in kpis])
+    c = sv.confianza_modelo(semana)
+    st.markdown("**Confianza del modelo** (también va aparte): " + E.chip(c["estado"], c["titulo"]) + " " + escape(c["mensaje"]),
+                unsafe_allow_html=True)
+
+
+def _dif_focos(r):
+    dif = (r.get("cambio_vs_semana_anterior") or {}).get("focos_7d_total")
+    if dif is None:
+        return "Sin semana anterior para comparar."
+    if dif == 0:
+        return "Igual que la semana anterior en el pronóstico a 7 días."
+    return f"A 7 días, {abs(dif):,} {'más' if dif > 0 else 'menos'} que la semana anterior."
 
 
 def _atender_primero(sv, semana):
@@ -100,14 +176,14 @@ def _atender_primero(sv, semana):
 def mostrar(sv, semana):
     version = st.session_state.get("version_datos", "")
     r = P.resumen(sv, sv.__name__, semana, version)
+    kpis = {k["id"]: k for k in sv.resumen_kpis(r.get("semana", semana))}
 
     st.markdown(f"<div class='bg-titular'>{escape(r['titular'])}</div>", unsafe_allow_html=True)
     texto_cambio = (r.get("cambio_vs_semana_anterior") or {}).get("texto", "")
     st.markdown(f"<div class='bg-sub'>{escape(E.semana_simple(r.get('semana', semana)))}. {escape(texto_cambio)}</div>",
                 unsafe_allow_html=True)
 
-    if r["n_alertas"] > r["capacidad"]:
-        E.banner("rojo", r["mensaje_capacidad"], "Se supera la capacidad de respuesta")
+    con_banner = banner_capacidad(sv, kpis, r)
 
     frase = r.get("frase_estado", "")
     palabra = E.ESTADOS.get(r["estado_general"], E.ESTADOS["sin_dato"])[0]
@@ -116,8 +192,10 @@ def mostrar(sv, semana):
     st.caption("¿Qué resume el semáforo?", help=AYUDA_SEMAFORO)
 
     _cifras(r)
-    if r["n_alertas"] <= r["capacidad"]:
+    if not con_banner:
         st.caption(r["mensaje_capacidad"], help="La capacidad de atención es un supuesto del equipo, no un dato oficial.")
+    _dos_pronosticos(r, _dif_focos(r))
+    _aparte(sv, r.get("semana", semana), kpis)
 
     st.subheader("Dónde están las alertas", help=AYUDA_MAPA)
     d = P.municipios(sv, sv.__name__, semana, version)

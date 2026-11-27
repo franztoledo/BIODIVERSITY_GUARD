@@ -437,21 +437,24 @@
   "kpi_control": {
     "modelo": "LightGBM sin SISAM",
     "factor_k": 1.4,
-    "regla": "umbrales calculados solo con validacion cruzada (4 folds): MAE movil = media + desviacion; recall de alerta = media - desviacion; falsas alarmas = media + desviacion",
+    "regla": "umbrales calculados como percentiles de ventanas moviles sobre las predicciones fuera de muestra de los 4 folds de validacion cruzada: MAE movil con ventanas de 4 semanas, maximo 6.752 (percentil 90); recall de alerta con ventanas de 8 semanas, minimo 0.326 (percentil 10); falsas alarmas con ventanas de 8 semanas, maximo 0.0515 (percentil 90)",
     "mae_movil_4_semanas_maximo": {
-      "final": 5.786892274941955,
+      "final": 6.752,
+      "procedencia": "Valores finales calibrados con ventanas móviles; ver ventanas_moviles",
       "provisional": 6.408,
       "media_validacion": 3.001354653463099,
       "desv_entre_folds": 2.785537621478857
     },
     "recall_alerta_minimo": {
-      "final": 0.4776962704735739,
+      "final": 0.326,
+      "procedencia": "Valores finales calibrados con ventanas móviles; ver ventanas_moviles",
       "provisional": 0.36,
       "media_validacion": 0.5814832238937794,
       "desv_entre_folds": 0.10378695342020551
     },
     "tasa_falsas_alarmas_maximo": {
-      "final": 0.04215001111074304,
+      "final": 0.0515,
+      "procedencia": "Valores finales calibrados con ventanas móviles; ver ventanas_moviles",
       "provisional": 0.026,
       "media_validacion": 0.02411329332923018,
       "desv_entre_folds": 0.018036717781512862

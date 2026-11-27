@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -15,6 +16,11 @@ import numpy as np
 import pandas as pd
 
 RAIZ = Path(__file__).resolve().parent.parent
+if str(RAIZ) not in sys.path:
+    sys.path.insert(0, str(RAIZ))
+
+from backend import kpis as K  # noqa: E402  funciones puras: mismos KPI y umbrales que el servicio real
+from backend.decision import ACCION_SIN_ALERTA, metricas_frentes, parametros_control  # noqa: E402,F401
 F_PRED = RAIZ / "resultados" / "avanzado_predicciones_2025.csv"
 F_PANEL = RAIZ / "datos" / "datasets_eda" / "dataset_panel_semanal_COMPLETO.csv"
 F_PARAM = RAIZ / "datos" / "datasets_preparation" / "kpi_parametros.json"
@@ -29,7 +35,6 @@ _META = json.loads(F_META.read_text(encoding="utf-8"))
 _K = float(_META["alerta"]["factor_k"])
 _CORTES = _PARAM["nivel_focos_municipio_semana"]["valor"]["cortes_por_temporada"]
 _CAP = _PARAM["capacidad_de_atencion_municipios_en_alerta"]["valor"]
-_KC = _META["kpi_control"]
 _FILAS_HIST: list[dict] = []
 _EXTRA: dict[str, pd.DataFrame] = {}
 
@@ -53,7 +58,7 @@ def _cargar_base() -> pd.DataFrame:
 
 
 _BASE = _cargar_base()
-_PANEL = pd.read_csv(F_PANEL, usecols=["semana", "uf", "num_incendios", "riesgo_fuego_promedio",
+_PANEL = pd.read_csv(F_PANEL, usecols=["semana", "municipio_norm", "uf", "num_incendios", "riesgo_fuego_promedio",
                                        "pm2_5_reanalise", "deter_area_ha"])
 
 
@@ -152,65 +157,38 @@ def contexto(semana) -> pd.DataFrame:
 def umbrales_contexto() -> dict:
     """EXTRA al contrato: umbrales para la página de Contexto."""
     ref = _PARAM["referencias_de_contexto"]["valor"]
-    dm = _PANEL[(_PANEL.semana < "2025-01-01") & (_PANEL.deter_area_ha > 0)]
-    g = dm.groupby(["semana", "uf"]).deter_area_ha.sum()
+    p75, p90 = K.umbrales_deter()
     return {
         "riesgo_fuego": {"cortes": ref["riesgo_fuego_inpe"], "clases": ["Mínimo", "Bajo", "Medio", "Alto", "Crítico"],
                          "fuente": _PARAM["referencias_de_contexto"]["fuente"]},
         "pm2_5": {"ambar": ref["pm2_5_oms_ug_m3"], "rojo": ref["pm2_5_conama_pi1_ug_m3"],
                   "unidad": "µg/m³", "fuente": "Guía OMS y estándar nacional PI-1"},
-        "deter": {"ambar": float(g.quantile(0.5)), "rojo": float(g.quantile(0.75)), "unidad": "ha por estado y semana",
-                  "fuente": "Mediana y P75 de semanas con alertas DETER 2022 a 2024 (stub)"},
+        "deter": {"ambar": float(p75), "rojo": float(p90), "unidad": "ha por semana (suma de los estados)",
+                  "fuente": "P75 y P90 del área semanal DETER en 2022 a 2024 (solo entrenamiento)"},
     }
 
 
 # ------------------------------------------------------------------ KPI
-def _tasas() -> pd.DataFrame:
-    """Métricas semanales con datos reales (semanas con focos_real_7d)."""
-    d = _todo().dropna(subset=["focos_real_7d"]).copy()
-    filas = []
-    for s, g in d.groupby("semana"):
-        p75 = _cortes(s)["p75"]
-        ra, pa = g.focos_real_7d > p75, _K * g.focos_7d > p75
-        crit = g.clase_real == 3
-        filas.append(dict(semana=s, mae=(g.focos_real_7d - g.focos_7d).abs().mean(),
-                          tp=int((ra & pa).sum()), fn=int((ra & ~pa).sum()), fp=int((~ra & pa).sum()),
-                          tn=int((~ra & ~pa).sum()), ctp=int((crit & (g.clase_idx == 3)).sum()),
-                          cfn=int((crit & (g.clase_idx != 3)).sum())))
-    return pd.DataFrame(filas)
-
-
 def _umbrales() -> dict:
-    ub = {"mae": _KC["mae_movil_4_semanas_maximo"], "rec": _KC["recall_alerta_minimo"],
-          "fa": _KC["tasa_falsas_alarmas_maximo"]}
-    return {"mae_movil_max": ub["mae"]["final"], "recall_alerta_min": ub["rec"]["final"],
-            "falsas_alarmas_max": ub["fa"]["final"],
-            "mae_ambar": ub["mae"]["media_validacion"], "recall_ambar": ub["rec"]["media_validacion"],
-            "fa_ambar": ub["fa"]["media_validacion"]}
+    """Umbrales de control: los de las ventanas móviles del metadato."""
+    return dict(_META["kpi_control"]["ventanas_moviles"]["umbrales"])
+
+
+def _control_df() -> pd.DataFrame:
+    d = _todo().dropna(subset=["focos_real_7d"])
+    return K.kpis_control(d.rename(columns={"semana": "semana_base", "focos_real_7d": "real", "focos_7d": "predicho"})
+                          [["semana_base", "real", "predicho"]])
 
 
 def kpis_control() -> pd.DataFrame:
-    t = _tasas()
-    if len(t) < 4:
-        return pd.DataFrame(columns=["semana_base", "mae_movil_4s", "recall_alerta", "falsas_alarmas", "estado"])
-    u = _umbrales()
-    r = t.rolling(4)
-    out = pd.DataFrame({"semana_base": t.semana, "mae_movil_4s": r.mae.mean()})
-    tp, fn, fp, tn = (r[c].sum() for c in ("tp", "fn", "fp", "tn"))
-    out["recall_alerta"] = tp / (tp + fn).replace(0, np.nan)
-    out["falsas_alarmas"] = fp / (fp + tn).replace(0, np.nan)
-    out = out.dropna(subset=["mae_movil_4s"]).reset_index(drop=True)
-    fuera = ((out.mae_movil_4s > u["mae_movil_max"]) | (out.recall_alerta < u["recall_alerta_min"])
-             | (out.falsas_alarmas > u["falsas_alarmas_max"]))
-    out["estado"] = np.where(fuera, "fuera", "dentro")
-    return out
+    k = _control_df()
+    k["estado"] = np.where(k["estado"] == "normal", "dentro", "fuera")
+    return k
 
 
 def estado_modelo() -> dict:
     k = kpis_control()
-    u = _umbrales()
-    umb = {"mae_movil_max": u["mae_movil_max"], "recall_alerta_min": u["recall_alerta_min"],
-           "falsas_alarmas_max": u["falsas_alarmas_max"]}
+    umb = _umbrales()
     if k.empty:
         return dict(estado="sin_dato", mensaje="Aún no hay semanas con dato real para evaluar el modelo.",
                     semanas_fuera_umbral=0, umbrales=umb)
@@ -224,103 +202,22 @@ def estado_modelo() -> dict:
     return dict(estado=est, mensaje=msg, semanas_fuera_umbral=n, umbrales=umb)
 
 
-def _kpi(id_, nombre, valor, unidad, amb, roj, base, lectura_fn):
-    if valor is None or (isinstance(valor, float) and np.isnan(valor)):
-        return dict(id=id_, nombre=nombre, valor=None, unidad=unidad, estado="sin_dato", umbral_ambar=amb,
-                    umbral_rojo=roj, base_umbral=base, lectura="Sin dato real para esta semana (proyección sin observado).")
-    if roj < amb:
-        est = "rojo" if valor < roj else "ambar" if valor < amb else "verde"
-    else:
-        est = "rojo" if valor > roj else "ambar" if valor > amb else "verde"
-    return dict(id=id_, nombre=nombre, valor=float(valor), unidad=unidad, estado=est, umbral_ambar=amb,
-                umbral_rojo=roj, base_umbral=base, lectura=lectura_fn(est))
-
-
 def resumen_kpis(semana) -> list[dict]:
     s = _sem(semana)
-    u = _umbrales()
-    k = kpis_control()
-    fila = k[k.semana_base == s]
-    f = fila.iloc[0] if len(fila) else None
-    n_al = int(predicciones(s).es_alerta.sum())
-    t = _tasas()
-    t = t[t.semana <= s].tail(8)
-    crit = None
-    if len(t) and (t.ctp + t.cfn).sum() > 0:
-        crit = 100 * t.ctp.sum() / (t.ctp.sum() + t.cfn.sum())
-    vm = _META["modelos"]["f2"]["metricas"]["validacion"]["recall_critico"]
-    cr_roj, cr_amb = 100 * (vm["media"] - vm["desv"]), 100 * vm["media"]
-    L = {"verde": "dentro de lo esperado", "ambar": "cerca del límite, vigilar", "rojo": "fuera del umbral, actuar"}
-    return [
-        _kpi("control_mae_movil", "Error medio móvil (4 semanas)", None if f is None else f.mae_movil_4s,
-             "focos por municipio", u["mae_movil_max"], u["mae_movil_max"], _KC["regla"],
-             lambda e: f"Error de la proyección de focos a 7 días: {L[e]}."),
-        _kpi("control_recall_alerta", "Alertas detectadas (recall)", None if f is None or np.isnan(f.recall_alerta) else 100 * f.recall_alerta,
-             "%", 100 * u["recall_ambar"], 100 * u["recall_alerta_min"], _KC["regla"],
-             lambda e: f"Parte de los municipios críticos que el modelo alertó: {L[e]}."),
-        _kpi("control_falsas_alarmas", "Falsas alarmas", None if f is None or np.isnan(f.falsas_alarmas) else 100 * f.falsas_alarmas,
-             "%", 100 * u["fa_ambar"], 100 * u["falsas_alarmas_max"], _KC["regla"],
-             lambda e: f"Alertas emitidas sin foco crítico real: {L[e]}."),
-        _kpi("alertas_vs_capacidad", "Municipios en alerta", n_al, "municipios", _CAP["base"], _CAP["sensibilidad"][1],
-             _PARAM["capacidad_de_atencion_municipios_en_alerta"]["fuente"],
-             lambda e: {"verde": "Dentro de la capacidad base de brigadas.",
-                        "ambar": "Supera la capacidad base de brigadas: priorizar.",
-                        "rojo": "Supera incluso el escenario alto de capacidad."}[e]),
-        _kpi("recall_critico", "Críticos detectados (Frente 2)", crit, "%", cr_amb, cr_roj,
-             "Validación cruzada del Frente 2: media y media menos desviación",
-             lambda e: f"Clase Crítico bien detectada en las últimas 8 semanas: {L[e]}."),
-    ]
+    pred = predicciones(s)
+    obs = _PANEL[_PANEL.semana == s]
+    res = K.kpis_resultado(obs, pred[["focos_7d"]].assign(semana_base=s), _PANEL[_PANEL.semana <= s], s)
+    for x in res:
+        if x.get("umbral_ambar") is None:
+            x["umbral_ambar"] = x["umbral_rojo"]
+    k = _control_df()
+    k = k[k.semana_base <= s]
+    return res + K.tarjetas_control(k.iloc[-1] if len(k) else None)
 
 
 # --------------------------------------------------------------- fichas
-def fichas() -> dict:
-    propias = _fichas_propias()
-    if F_FICHAS.exists():
-        d = json.loads(F_FICHAS.read_text(encoding="utf-8"))
-        if isinstance(d, list):
-            d = {x["id"]: x for x in d}
-        propias.update(d)
-    return propias
-
-
-def _fichas_propias() -> dict:
-    u = _umbrales()
-    cuando = "Calculado con validación cruzada temporal 2022 a 2024 y comprobado con 2025."
-    def f(que, formula, dato, negocio, lim, acc):
-        return dict(que_mide=que, formula=formula, base_umbral={"dato_pasado": dato, "negocio": negocio},
-                    limitaciones=lim, accion_sugerida=acc)
-    return {
-        "control_mae_movil": f("Error absoluto medio de los focos a 7 días por municipio, promediado en 4 semanas.",
-                          "media(|focos reales - focos predichos|) sobre 4 semanas",
-                          f"Rojo = media + desviación entre folds ({u['mae_movil_max']:.2f}); ámbar = media de validación ({u['mae_ambar']:.2f}). {cuando}",
-                          "Un error alto resta confianza al orden de prioridad de los municipios.",
-                          "Es un valor aproximado en el stub; los datos 2026 son simulados.",
-                          "Si queda en rojo 2 semanas, reentrenar con datos recientes."),
-        "control_recall_alerta": f("Parte de las alertas reales (nivel Muy elevado) que el modelo detectó.",
-                           "verdaderos positivos / (verdaderos positivos + falsos negativos), ventana de 4 semanas",
-                           f"Rojo = media - desviación ({100*u['recall_alerta_min']:.1f} %); ámbar = media ({100*u['recall_ambar']:.1f} %). {cuando}",
-                           "Cada alerta no detectada es un incendio grave sin brigada preasignada.",
-                           "Con pocas alertas reales por semana el valor es inestable.",
-                           "Bajar el factor k o revisar el modelo si cae bajo el umbral."),
-        "control_falsas_alarmas": f("Parte de las semanas sin alerta real en las que igual se emitió alerta.",
-                            "falsos positivos / (falsos positivos + verdaderos negativos), ventana de 4 semanas",
-                            f"Rojo = media + desviación ({100*u['falsas_alarmas_max']:.1f} %); ámbar = media ({100*u['fa_ambar']:.1f} %). {cuando}",
-                            "Demasiadas falsas alarmas desgastan a las brigadas.",
-                            "Depende del factor k elegido.",
-                            "Subir el factor k o reducir el número de alertas atendidas."),
-        "alertas_vs_capacidad": f("Cantidad de municipios en alerta en la semana.",
-                               "conteo de municipios con factor k x focos predichos sobre el P75 de la temporada",
-                               "Capacidad base de atención y rango de sensibilidad del proyecto.",
-                               _PARAM["capacidad_de_atencion_municipios_en_alerta"]["fuente"],
-                               "La capacidad de brigadas es un supuesto, no un dato oficial.",
-                               "Si supera la capacidad, atender por prioridad y pedir refuerzo."),
-        "recall_critico": f("Parte de los casos de clase Crítico que el Frente 2 acertó.",
-                            "verdaderos críticos / críticos reales, últimas 8 semanas",
-                            f"Rojo = media - desviación en validación; ámbar = media. {cuando}",
-                            "Un crítico no detectado es el error más costoso.",
-                            "Solo hay clase real en parte de las semanas.",
-                            "Revisar el Frente 2 si queda en rojo."),
-    }
+def fichas() -> list:
+    return json.loads(F_FICHAS.read_text(encoding="utf-8"))
 
 
 # --------------------------------------------------------------- ingesta
@@ -437,13 +334,16 @@ def resumen_ejecutivo(semana=None) -> dict:
         "semana": SEMANA_EJEMPLO,
         "titular": "56 municipios necesitan atención esta semana; 47 son urgentes",
         "estado_general": "ambar",
-        "frase_estado": "Atención: lo marca la deforestación reciente.",
+        "frase_estado": "Atención: por la deforestación reciente y 47 municipios urgentes.",
         "n_alertas": 56,
         "n_urgentes": 47,
         "n_atencion": 9,
         "capacidad": 70,
         "focos_7d_total": 2737,
         "focos_30d_total": 10882,
+        "n_riesgo_critico": 234,
+        "n_riesgo_alto": 122,
+        "n_riesgo_sin_dato": 0,
         "cambio_vs_semana_anterior": {"semana_anterior": "2026-08-24", "n_alertas": 3, "n_urgentes": 6, "focos_7d_total": -723,
                                       "texto": "Respecto a la semana anterior: 3 municipios en alerta más y 723 focos esperados menos."},
         "deforestacion": {"valor": 85829.1, "estado": "ambar",
@@ -475,25 +375,25 @@ def top_prioridades(semana=None, n=10) -> pd.DataFrame:
                                         "prob_critico", "accion", "por_que"])
 
 
-# uf, nombre, urgente, atencion, normal, sin_focos, n_alertas
-_PLAN = [("PA", "Pará", 17, 19, 52, 56, 21), ("AM", "Amazonas", 18, 14, 11, 19, 19), ("AC", "Acre", 5, 6, 7, 4, 5),
-         ("RO", "Rondônia", 3, 4, 11, 34, 4), ("MT", "Mato Grosso", 3, 6, 17, 64, 6), ("AP", "Amapá", 1, 1, 4, 10, 1),
-         ("MA", "Maranhão", 0, 7, 25, 75, 0), ("RR", "Roraima", 0, 4, 7, 4, 0), ("TO", "Tocantins", 0, 0, 2, 33, 0)]
+# uf, nombre, urgente, atencion (solo municipios en alerta), sin_alerta, color del estado
+_PLAN = [("AM", "Amazonas", 18, 1, 43, "rojo"), ("PA", "Pará", 17, 4, 123, "rojo"), ("AC", "Acre", 5, 0, 17, "rojo"),
+         ("MT", "Mato Grosso", 3, 3, 84, "rojo"), ("RO", "Rondônia", 3, 1, 48, "rojo"), ("AP", "Amapá", 1, 0, 15, "rojo"),
+         ("MA", "Maranhão", 0, 0, 107, "verde"), ("RR", "Roraima", 0, 0, 15, "verde"), ("TO", "Tocantins", 0, 0, 35, "verde")]
 
 
 def plan_por_estado(semana=None) -> pd.DataFrame:
     est = {e["nivel"]: e for e in estrategias()}
-    filas = []
-    for uf, nombre, u, a, no, sf, al in _PLAN:
-        nivel, color = ("Urgente", "rojo") if u else ("Atención", "ambar") if a else ("Normal", "verde")
-        filas.append(dict(uf=uf, estado_nombre=nombre, urgente=u, atencion=a, normal=no, sin_focos=sf, sin_dato=0,
-                          n_alertas=al, estado=color, accion_principal=est[nivel]["accion_inmediata"],
-                          avisar_a=est[nivel]["quien_la_hace"]))
+    nivel = {"rojo": "Urgente", "ambar": "Atención", "verde": "Normal"}
+    filas = [dict(uf=uf, estado_nombre=nombre, urgente=u, atencion=a, sin_alerta=sa, n_alertas=u + a, estado=color,
+                  accion_principal=est[nivel[color]]["accion_inmediata"] if u + a else ACCION_SIN_ALERTA,
+                  avisar_a=est[nivel[color]]["quien_la_hace"])
+             for uf, nombre, u, a, sa, color in _PLAN]
     return pd.DataFrame(filas)
 
 
 def confianza_modelo(semana=None) -> dict:
     fich = {f["id"]: f for f in json.loads(F_FICHAS.read_text(encoding="utf-8"))}
+    p = parametros_control()
     d = {
         "semana": SEMANA_EJEMPLO,
         "semana_evaluada": "2026-08-24",
@@ -502,12 +402,14 @@ def confianza_modelo(semana=None) -> dict:
         "mensaje": "Los tres indicadores están dentro de lo aceptado.",
         "indicadores": [
             {"id": "control_mae_movil", "nombre": "Error del modelo (focos de diferencia en promedio)", "valor": 3.548,
-             "unidad": "focos por municipio", "umbral": 6.752, "estado": "verde",
-             "texto": "Se equivoca en 3.5 focos por municipio en promedio. Error máximo aceptado: 6.8 focos."},
-            {"id": "control_recall_alerta", "nombre": "Alertas acertadas", "valor": 57.143, "unidad": "%", "umbral": 32.6,
-             "estado": "verde", "texto": "De cada 10 municipios con fuego muy alto, avisó 5.7. Mínimo aceptado: 3.3."},
-            {"id": "control_falsas_alarmas", "nombre": "Avisos que no se confirmaron", "valor": 1.153, "unidad": "%", "umbral": 5.15,
-             "estado": "verde", "texto": "Avisó sin confirmarse en 1.2 % de los municipios sin fuego muy alto. Máximo aceptado: 5.15 %."},
+             "unidad": "focos por municipio", "umbral": round(p["mae_max"], 3), "estado": "verde",
+             "texto": f"Se equivoca en 3.5 focos por municipio en promedio. Error máximo aceptado: {p['mae_max']:.1f} focos."},
+            {"id": "control_recall_alerta", "nombre": "Alertas acertadas", "valor": 57.143, "unidad": "%",
+             "umbral": round(100 * p["recall_min"], 3), "estado": "verde",
+             "texto": f"De cada 10 municipios con fuego muy alto, avisó 5.7. Mínimo aceptado: {10 * p['recall_min']:.1f}."},
+            {"id": "control_falsas_alarmas", "nombre": "Avisos que no se confirmaron", "valor": 1.153, "unidad": "%",
+             "umbral": round(100 * p["fa_max"], 3), "estado": "verde",
+             "texto": f"Avisó sin confirmarse en 1.2 % de los municipios sin fuego muy alto. Máximo aceptado: {100 * p['fa_max']:.2f} %."},
         ],
         "nota": "Los indicadores se miden con semanas que ya tienen dato real.",
     }

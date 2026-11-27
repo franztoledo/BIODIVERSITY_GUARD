@@ -1,13 +1,45 @@
-"""Página «Ayuda»: glosario, cómo leer los colores, límites declarados y uso responsable."""
+"""Página «Ayuda»: los dos pronósticos, semáforo general, umbrales, glosario, colores, límites y uso responsable."""
 import streamlit as st
 
+import estilos as E
+import paginas as P
 import textos as T
+from paginas.indicadores import cuadro
 from paginas.que_hacer import esc, estilos, insignia, tabla
+
+
+def _pedir_indicadores():
+    st.session_state[P.CLAVE_PAGINA] = T.PAGINA_INDICADORES
+
+
+def _semaforo(fichas):
+    st.subheader(T.AY["semaforo_titulo"])
+    st.write(T.AY["semaforo_intro"])
+    filas = [[f"<b>{esc(T.NOMBRES[i])}</b>"] + [esc(fichas[i]["umbral"][e]) for e in ("verde", "ambar", "rojo")]
+             for i in ("nivel_focos", "alertas_vs_capacidad", "deforestacion_deter")]
+    nombre, *rangos = T.AY["semaforo_urgentes"]
+    filas.append([f"<b>{esc(nombre)}</b>"] + [esc(x) for x in rangos])
+    tabla(["Qué se mira", "Verde", "Ámbar", "Rojo"], filas)
+    st.markdown(T.AY["semaforo_reglas"])
 
 
 def render(servicio):
     estilos()
+    E.aplicar()
     st.header(T.AY["titulo"])
+    fichas = P.fichas(servicio)
+    p = servicio.parametros_control()
+
+    st.subheader(T.AY["frentes_titulo"])
+    st.markdown(T.AY["frentes"])
+    st.write(T.COMBINAN)
+
+    _semaforo(fichas)
+
+    st.subheader(T.IN["cuadro_titulo"])
+    st.caption(T.IN["cuadro_nota"])
+    cuadro(fichas, corta=True)
+    st.button(T.AY["umbrales_boton"], on_click=_pedir_indicadores, key="ay_indicadores")
 
     st.subheader(T.AY["glosario_titulo"])
     tabla([T.AY["col_pantalla"], T.AY["col_significa"], T.AY["col_tecnico"]],
@@ -20,14 +52,16 @@ def render(servicio):
 
     st.subheader(T.AY["modelo_titulo"])
     st.markdown(T.AY["modelo"])
+    st.caption(T.CM["ventanas"].format(alertas=p["ventana_alertas"], error=p["ventana_error"]))
 
     st.subheader(T.AY["limites_titulo"])
-    st.markdown("\n".join(f"- {x}" for x in T.AY["limites"]))
+    capacidad = servicio.resumen_ejecutivo(servicio.ultima_semana())["capacidad"]
+    st.markdown("\n".join(f"- {x.format(capacidad=capacidad)}" for x in T.AY["limites"]))
 
     st.subheader(T.AY["etica_titulo"])
     st.markdown("\n".join(f"- {x}" for x in T.AY["etica"]))
     try:
-        st.info("ℹ️ " + servicio.estrategias()[0]["aviso"])
+        st.info(servicio.estrategias()[0]["aviso"])
     except Exception:  # noqa: BLE001  la ayuda debe verse aunque falte el archivo de estrategias
         pass
     st.caption("Servicio en uso: " + servicio.__name__)

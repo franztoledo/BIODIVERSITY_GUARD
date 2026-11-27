@@ -6,11 +6,11 @@
     "formula": "Sin focos si hay 0; Habitual si hay hasta p50; Elevado si hay hasta p75; Muy elevado si hay más que p75. El KPI muestra el porcentaje de municipios con focos que están en Muy elevado.",
     "umbral": {
       "verde": "Hasta 25 % de los municipios con focos en Muy elevado",
-      "ambar": "De 25 % hasta 40 %",
+      "ambar": "Más de 25 % y hasta 40 %",
       "rojo": "Más de 40 %"
     },
     "base_del_umbral": {
-      "dato pasado": "Cortes por temporada calculados con las semanas con focos de 2022 a 2024. Temporada húmeda: p50 2 y p75 5 focos. Temporada seca (julio a noviembre): p50 4 y p75 12 focos. Por construcción, cerca de 25 % de los casos con focos supera el p75, por eso ese es el límite verde.",
+      "dato pasado": "Los cortes por temporada y el límite verde salen de las semanas con focos de 2022 a 2024. Temporada húmeda: p50 2 y p75 5 focos. Temporada seca (julio a noviembre): p50 4 y p75 12 focos. Por construcción, cerca de 25 % de los casos con focos supera el p75, por eso ese es el límite verde.",
       "experiencia del negocio": "El límite de 40 % para el rojo es un supuesto del equipo (sin dato oficial)."
     },
     "fuente_dato": "BDQueimadas (INPE), panel semanal por municipio.",
@@ -28,8 +28,8 @@
       "rojo": "Más de 150 municipios"
     },
     "base_del_umbral": {
-      "dato pasado": "La regla de alerta (k=1.4, p75 por temporada) sale de la validación con datos de 2022 a 2024.",
-      "experiencia del negocio": "Capacidad base de 70 municipios (se probó entre 60 y 150). Supuesto derivado de 1,489 brigadistas y brigadas de 10 a 25; no existe dato oficial."
+      "dato pasado": "La regla que decide qué municipio entra en alerta sale de la validación con datos de 2022 a 2024, pero los límites de capacidad no salen de datos. La regla es: 1.4 x focos predichos por encima del p75 de la temporada.",
+      "experiencia del negocio": "La capacidad de 70 municipios y el tope de 150 son un supuesto del equipo, sin dato oficial. Se probó entre 60 y 150. Supuesto derivado de 1,489 brigadistas y brigadas de 10 a 25; no existe dato oficial."
     },
     "fuente_dato": "Predicciones del modelo de focos a 7 días.",
     "limitaciones": "La capacidad es un supuesto declarado; no hay dato oficial de brigadas. Con datos semanales no se sabe el día exacto del incendio.",
@@ -42,12 +42,12 @@
     "formula": "(focos de las últimas 4 semanas - focos del mismo periodo un año antes) / focos del periodo anterior x 100. Solo se calcula si el periodo anterior tuvo al menos 20 focos. El KPI muestra el estado con mayor aumento.",
     "umbral": {
       "verde": "Hasta 20 %",
-      "ambar": "De 20 % hasta 40 %",
+      "ambar": "Más de 20 % y hasta 40 %",
       "rojo": "Más de 40 %"
     },
     "base_del_umbral": {
-      "dato pasado": "Con 2023 y 2024 (ventana de 4 semanas por estado, 628 casos), la referencia de 40 % cae en el percentil 63.4: 36.6 % de los casos la supera y 47.3 % supera 20 %. Mediana 15.8 %, p75 86.3 %, p90 204.8 %. Se mantiene el valor del negocio como alerta temprana, sabiendo que el rojo se activa con frecuencia en meses de subida.",
-      "experiencia del negocio": "Pará 2024: +50 % en julio y +40 % en agosto. El 20 % del ámbar es un supuesto del equipo."
+      "dato pasado": "Los límites no salen de los datos: con 2023 y 2024 solo se comprobó que 36.6 % de los casos supera 40 % y 47.3 % supera 20 %. Se usó una ventana de 4 semanas por estado (628 casos): la referencia de 40 % cae en el percentil 63.4, con mediana 15.8 %, p75 86.3 % y p90 204.8 %. Se mantiene como alerta temprana, sabiendo que el rojo se activa con frecuencia en meses de subida.",
+      "experiencia del negocio": "El 40 % del rojo y el 20 % del ámbar son un supuesto del equipo. El 40 % se inspira en un caso observado (Pará 2024: +50 % en julio y +40 % en agosto)."
     },
     "fuente_dato": "BDQueimadas (INPE), panel semanal agregado por estado.",
     "limitaciones": "Con pocos focos el porcentaje se dispara; por eso se exige una base mínima. Un año anterior muy bueno o muy malo cambia la lectura. Solo hay datos desde 2022.",
@@ -65,10 +65,10 @@
     },
     "base_del_umbral": {
       "dato pasado": "No se usa dato pasado: el horizonte es una decisión de diseño del modelo.",
-      "experiencia del negocio": "Anticipación mínima de 3 días. Ataque inicial medio 25.6 h nacional y 55 h en el Norte; Ramalho et al. 2021 (supuesto declarado: con datos semanales no se mide)."
+      "experiencia del negocio": "La anticipación mínima de 3 días es un supuesto del equipo. Referencia: Ataque inicial medio 25.6 h nacional y 55 h en el Norte; Ramalho et al. 2021 (supuesto declarado: con datos semanales no se mide)."
     },
     "fuente_dato": "Diseño del modelo (ia_models/modelos_metadata.json).",
-    "limitaciones": "Es informativo y un supuesto declarado: con datos semanales no se mide el tiempo real entre la alerta y el incendio.",
+    "limitaciones": "Es un supuesto del equipo y solo informativo: con datos semanales no se mide el tiempo real entre la alerta y el incendio.",
     "accion_sugerida": "Rojo: el aviso llega tarde; revisar si el modelo cambió de horizonte antes de usar las alertas."
   },
   {
@@ -83,7 +83,7 @@
     },
     "base_del_umbral": {
       "dato pasado": "No se calculó con datos propios.",
-      "experiencia del negocio": "Cortes del INPE [0.15, 0.4, 0.7, 0.95] (el 0.95 marca riesgo crítico). El índice se deriva del clima (lluvia, humedad, temperatura), no mide focos reales."
+      "experiencia del negocio": "Norma externa: los límites 0.4 y 0.7 son cortes del índice de riesgo de fuego del INPE. Los cortes completos son [0.15, 0.4, 0.7, 0.95] (el 0.95 marca riesgo crítico). El índice se deriva del clima (lluvia, humedad, temperatura), no mide focos reales."
     },
     "fuente_dato": "INPE, riesgo de fuego diario, promedio semanal.",
     "limitaciones": "Es solo contexto: depende del clima y puede ser alto sin que haya focos. Algunos municipios no tienen dato y se omiten del promedio.",
@@ -101,7 +101,7 @@
     },
     "base_del_umbral": {
       "dato pasado": "No se calculó con datos propios.",
-      "experiencia del negocio": "Guía de la OMS (15 ug/m3) y estándar CONAMA PI-1 de Brasil (60 ug/m3)."
+      "experiencia del negocio": "Normas externas: guía de la OMS (15 ug/m3) y estándar CONAMA PI-1 de Brasil (60 ug/m3)."
     },
     "fuente_dato": "Reanálisis atmosférico (CAMS), promedio semanal por municipio.",
     "limitaciones": "Es un modelo de reanálisis, no una estación de medición; puede subestimar picos locales.",
@@ -114,15 +114,15 @@
     "formula": "Suma semanal de deter_area_ha; se compara con los percentiles de la serie semanal de 2022 a 2024.",
     "umbral": {
       "verde": "Hasta 81,571 ha (p75)",
-      "ambar": "De 81,571 a 173,227 ha",
+      "ambar": "Más de 81,571 y hasta 173,227 ha",
       "rojo": "Más de 173,227 ha (p90)"
     },
     "base_del_umbral": {
-      "dato pasado": "Percentiles p75 (ámbar) y p90 (rojo) de la serie semanal de 2022 a 2024, calculados solo con entrenamiento.",
+      "dato pasado": "El ámbar empieza en el nivel que solo superó 1 de cada 4 semanas de 2022 a 2024 y el rojo, 1 de cada 10. Son los percentiles p75 y p90 de la serie semanal, calculados solo con entrenamiento.",
       "experiencia del negocio": "Sin umbral del negocio."
     },
     "fuente_dato": "DETER (INPE), alertas de deforestación; panel semanal completo.",
-    "limitaciones": "El DETER del Hito 2 estaba truncado; aquí se usa el panel completo. Las alertas se publican con retraso y pueden corregirse después.",
+    "limitaciones": "Las alertas se publican con retraso y pueden corregirse después. El DETER del Hito 2 estaba truncado; aquí se usa el panel completo.",
     "accion_sugerida": "Ámbar o rojo: cruzar con focos en el mismo municipio, porque la deforestación suele anteceder al fuego."
   },
   {
@@ -136,7 +136,7 @@
       "rojo": "Más de 6.752 (con dos semanas seguidas se recomienda reentrenar)"
     },
     "base_del_umbral": {
-      "dato pasado": "Umbrales calculados como percentiles de las ventanas móviles de las predicciones fuera de muestra de los 4 pliegos de validación (2023 y 2024; modelo reajustado en cada pliego con margen de 4 semanas). Ventanas del MAE: 4 semanas; recall y falsas alarmas: 8 semanas, porque con 4 semanas hay pocas alertas reales y el recall sale ruidoso. Umbral = percentil 90 de la distribución (mediana 1.31, p90 6.75, 89 ventanas).",
+      "dato pasado": "Se calculó con pronósticos de 2023 y 2024 sobre semanas que el modelo no había visto: el límite es el error que solo se superó en 10 de cada 100 periodos. Umbrales calculados como percentiles de las ventanas móviles de las predicciones fuera de muestra de los 4 pliegos de validación (2023 y 2024; modelo reajustado en cada pliego con margen de 4 semanas). Ventanas del MAE: 4 semanas; recall y falsas alarmas: 8 semanas, porque con 4 semanas hay pocas alertas reales y el recall sale ruidoso. Umbral = percentil 90 de la distribución (mediana 1.31, p90 6.75, 89 ventanas).",
       "experiencia del negocio": "Sin umbral del negocio."
     },
     "fuente_dato": "Predicciones del modelo y focos observados de la semana objetivo.",
@@ -154,11 +154,11 @@
       "rojo": "Menor a 0.326 (con dos semanas seguidas se recomienda reentrenar)"
     },
     "base_del_umbral": {
-      "dato pasado": "Umbrales calculados como percentiles de las ventanas móviles de las predicciones fuera de muestra de los 4 pliegos de validación (2023 y 2024; modelo reajustado en cada pliego con margen de 4 semanas). Ventanas del MAE: 4 semanas; recall y falsas alarmas: 8 semanas, porque con 4 semanas hay pocas alertas reales y el recall sale ruidoso. Umbral = percentil 10 de la distribución (mediana 0.62, p10 0.326, 73 ventanas).",
+      "dato pasado": "Se calculó con pronósticos de 2023 y 2024 sobre semanas que el modelo no había visto: el límite es el acierto del que solo 10 de cada 100 periodos quedaron por debajo. Umbrales calculados como percentiles de las ventanas móviles de las predicciones fuera de muestra de los 4 pliegos de validación (2023 y 2024; modelo reajustado en cada pliego con margen de 4 semanas). Ventanas del MAE: 4 semanas; recall y falsas alarmas: 8 semanas, porque con 4 semanas hay pocas alertas reales y el recall sale ruidoso. Umbral = percentil 10 de la distribución (mediana 0.62, p10 0.326, 73 ventanas).",
       "experiencia del negocio": "Sin umbral del negocio."
     },
     "fuente_dato": "Predicciones del modelo y focos observados.",
-    "limitaciones": "Se calcula juntando 8 semanas porque una sola tiene pocas alertas; se exige un mínimo de 30 alertas reales en la ventana. En 2025 el recall global fue 0.494.",
+    "limitaciones": "Se calcula juntando 8 semanas porque una sola tiene pocas alertas; se exige un mínimo de 30 alertas reales en la ventana. En 2025 la proporción global de alertas acertadas fue 0.494.",
     "accion_sugerida": "Si sale en vigilar, no confiar solo en el modelo y apoyarse en el nivel de focos observado; dos semanas seguidas, reentrenar."
   },
   {
@@ -172,11 +172,11 @@
       "rojo": "Más de 0.0515 (se marca vigilar)"
     },
     "base_del_umbral": {
-      "dato pasado": "Umbrales calculados como percentiles de las ventanas móviles de las predicciones fuera de muestra de los 4 pliegos de validación (2023 y 2024; modelo reajustado en cada pliego con margen de 4 semanas). Ventanas del MAE: 4 semanas; recall y falsas alarmas: 8 semanas, porque con 4 semanas hay pocas alertas reales y el recall sale ruidoso. Umbral = percentil 90 de la distribución (mediana 0.0130, p90 0.0515).",
+      "dato pasado": "Se calculó con pronósticos de 2023 y 2024 sobre semanas que el modelo no había visto: el límite es la proporción de avisos de más que solo se superó en 10 de cada 100 periodos. Umbrales calculados como percentiles de las ventanas móviles de las predicciones fuera de muestra de los 4 pliegos de validación (2023 y 2024; modelo reajustado en cada pliego con margen de 4 semanas). Ventanas del MAE: 4 semanas; recall y falsas alarmas: 8 semanas, porque con 4 semanas hay pocas alertas reales y el recall sale ruidoso. Umbral = percentil 90 de la distribución (mediana 0.0130, p90 0.0515).",
       "experiencia del negocio": "Sin umbral del negocio."
     },
     "fuente_dato": "Predicciones del modelo y focos observados.",
-    "limitaciones": "Muchas falsas alarmas gastan la capacidad de respuesta; subir el factor k las aumenta y bajarlo reduce el recall.",
+    "limitaciones": "Muchas falsas alarmas gastan la capacidad de respuesta. Subir el factor de la alerta las aumenta y bajarlo hace que se acierten menos alertas.",
     "accion_sugerida": "Si sale en vigilar, revisar si la lista de alertas supera la capacidad y confirmar en terreno antes de movilizar equipos."
   }
 ]

@@ -82,7 +82,8 @@ for s in sems:
     n = int(t["es_alerta"].sum())
     if not (r["n_alertas"] == n == int(p["n_alertas"].sum()) and r["n_urgentes"] == int(p["urgente"].sum())
             and r["n_urgentes"] + r["n_atencion"] == n
-            and int(p[["urgente", "atencion", "normal", "sin_focos", "sin_dato"]].sum().sum()) == len(t)):
+            and r["n_atencion"] == int(p["atencion"].sum())
+            and int(p[["urgente", "atencion", "sin_alerta"]].sum().sum()) == len(t)):
         chequeo(f"coherencia {s}", False)
         break
 else:
@@ -99,6 +100,14 @@ chequeo("top 10 ordenado", top["prioridad"].tolist() == list(range(1, 11)))
 for x in top.head(3).itertuples():
     print(f"      {x.prioridad}. {x.municipio} ({x.uf}): {x.por_que}")
 chequeo("explicar sin datos no inventa", "no hay" in D.explicar(None, None, None, None, "2026-08-31").lower())
+
+mal = []
+for s_ in sems:
+    for x in S.plan_por_estado(s_).itertuples():
+        esperado = "rojo" if x.urgente else "ambar" if x.atencion else "verde"
+        if x.estado != esperado or (x.accion_principal == D.ACCION_SIN_ALERTA) != (x.n_alertas == 0):
+            mal.append((s_, x.uf, x.urgente, x.atencion, x.estado, x.accion_principal))
+chequeo("la acción del plan sigue a los municipios en alerta en todas las semanas", not mal, f"({mal[:3]})" if mal else "")
 
 print("== 4. Stub y servicio real: mismas columnas y claves ==")
 s = "2026-08-31"
@@ -118,7 +127,7 @@ for nombre, args in [("top_prioridades", (s, 5)), ("plan_por_estado", (s,))]:
     chequeo(f"{nombre}: columnas", a == b, "" if a == b else f"stub={a} real={b}")
 iguales = ["municipio", "uf", "focos_7d", "clase_riesgo", "prob_critico", "estado", "nivel"]
 chequeo("el ejemplo del stub coincide con el real (top 10)", STUB.top_prioridades(s)[iguales].values.tolist() == top[iguales].values.tolist())
-col = ["uf", "urgente", "atencion", "normal", "sin_focos", "n_alertas"]
+col = ["uf", "urgente", "atencion", "sin_alerta", "n_alertas", "estado", "accion_principal", "avisar_a"]
 chequeo("el ejemplo del stub coincide con el real (plan)",
         STUB.plan_por_estado(s)[col].sort_values("uf").values.tolist() == S.plan_por_estado(s)[col].sort_values("uf").values.tolist())
 
@@ -127,7 +136,38 @@ for nombre in ["resumen_ejecutivo", "confianza_modelo"]:
     chequeo(f"el ejemplo del stub coincide con el real ({nombre})", a == b, "" if a == b else str([k for k in a if a[k] != b[k]]))
 chequeo("el ejemplo del stub coincide con el real (por_que)", STUB.top_prioridades(s)["por_que"].tolist() == top["por_que"].tolist())
 
-print("== 5. Endpoints ==")
+print("== 5. Semáforo general: urgentes y límites de capacidad ==")
+
+
+def kpi_capacidad(n):
+    """KPI de alertas con exactamente n municipios en alerta, calculado por kpis.py."""
+    pred = pd.DataFrame({"semana_base": "2026-03-02", "focos_7d": [1000.0] * n + [0.0] * (200 - n)})
+    return {k["id"]: k for k in K.kpis_resultado(pd.DataFrame(), pred, pd.DataFrame(), "2026-03-02")}["alertas_vs_capacidad"]
+
+
+def semaforo(n_alertas, n_urgentes, otros="verde"):
+    kpis = {"alertas_vs_capacidad": kpi_capacidad(n_alertas), "nivel_focos": {"estado": otros}, "deforestacion_deter": {"estado": "verde"},
+            # estos no deben decidir el semáforo aunque estén en rojo
+            "variacion_interanual": {"estado": "rojo"}, "riesgo_fuego_inpe": {"estado": "rojo"}, "calidad_aire_pm25": {"estado": "rojo"},
+            "control_mae_movil": {"estado": "rojo"}}
+    return D._estado_general(kpis, n_urgentes)[0]
+
+
+for n_al, n_urg, otros, esperado in [(0, 0, "verde", "verde"), (1, 1, "verde", "ambar"), (70, 0, "verde", "verde"),
+                                     (70, 1, "verde", "ambar"), (71, 0, "verde", "ambar"), (150, 0, "verde", "ambar"),
+                                     (151, 0, "verde", "rojo"), (151, 1, "verde", "rojo"), (10, 1, "rojo", "rojo"),
+                                     (10, 0, "sin_dato", "verde"), (10, 1, "sin_dato", "ambar")]:
+    obtenido = semaforo(n_al, n_urg, otros)
+    chequeo(f"semáforo con {n_al} alertas, {n_urg} urgentes, nivel de focos {otros}: {esperado}", obtenido == esperado, f"({obtenido})")
+for s in sems:
+    r = S.resumen_ejecutivo(s)
+    if r["n_urgentes"] and r["estado_general"] == "verde":
+        chequeo(f"semana {s}: verde con urgentes", False)
+        break
+else:
+    chequeo(f"ninguna de las {len(sems)} semanas sale verde con municipios urgentes", True)
+
+print("== 6. Endpoints ==")
 try:
     from fastapi.testclient import TestClient
 

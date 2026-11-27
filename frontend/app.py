@@ -14,16 +14,17 @@ import estilos as E  # noqa: E402
 import paginas as P  # noqa: E402
 from conexion import obtener_servicio  # noqa: E402
 
-st.set_page_config(page_title="BIODIVERSITY-GUARD-Predict", page_icon="🌳", layout="wide")
+st.set_page_config(page_title="BIODIVERSITY-GUARD-Predict", page_icon=":material/forest:", layout="wide")
 
 # (módulo en frontend/paginas, título, ícono, dirección en la URL)
-PAGINAS = [("inicio", "Inicio", "🏠", "inicio"),
-           ("mapa_alertas", "Mapa y alertas", "🗺️", "mapa-alertas"),
-           ("que_hacer", "Qué hacer", "✅", "que-hacer"),
-           ("confianza", "Confianza del modelo", "🎯", "confianza"),
-           ("datos", "Datos y carga", "📤", "datos"),
-           ("ayuda", "Ayuda", "❓", "ayuda")]
-PAGINAS_TECNICAS = [("detalle_tecnico", "Detalle técnico", "🔧", "detalle-tecnico")]
+PAGINAS = [("inicio", "Inicio", ":material/home:", "inicio"),
+           ("mapa_alertas", "Mapa y alertas", ":material/map:", "mapa-alertas"),
+           ("que_hacer", "Qué hacer", ":material/checklist:", "que-hacer"),
+           ("indicadores", "Indicadores", ":material/table_chart:", "indicadores"),
+           ("confianza", "Confianza del modelo", ":material/verified:", "confianza"),
+           ("datos", "Datos y carga", ":material/upload_file:", "datos"),
+           ("ayuda", "Ayuda", ":material/help:", "ayuda")]
+PAGINAS_TECNICAS = [("detalle_tecnico", "Detalle técnico", ":material/build:", "detalle-tecnico")]
 
 
 @st.cache_resource(show_spinner="Preparando la base de datos...")
@@ -80,14 +81,14 @@ info = SV.info_base()
 st.session_state["version_datos"] = f"{P.version_datos(info)}|{ultima}"
 
 with st.sidebar:
-    st.markdown("### 🌳 BIODIVERSITY-GUARD")
+    st.markdown("### BIODIVERSITY-GUARD")
     st.markdown(f"**{E.semana_simple(st.session_state[P.CLAVE_SEMANA])}**")
     st.selectbox("Cambiar de semana", semanas[::-1], key=P.CLAVE_SEMANA,
                  format_func=lambda s: f"Desde el {s[8:10]}/{s[5:7]}/{s[:4]}")
     st.divider()
     registros = f"{sum((info.get('registros') or {}).values()):,}".replace(",", " ")
     carga = info.get("ultima_ingesta") or {}
-    linea = f"🗄️ Base de datos: {info.get('motor', 'sin dato')}, {registros} registros."
+    linea = f"Base de datos: {info.get('motor', 'sin dato')}, {registros} registros."
     if carga.get("fecha"):
         linea += f" Última carga: {E.fecha_simple(carga['fecha'])}"
         linea += "." if carga.get("estado") == "aceptada" else f" ({carga.get('estado')})."

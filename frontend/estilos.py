@@ -1,6 +1,6 @@
 """Estilos y piezas visuales reutilizables del dashboard.
 
-Los cuatro estados (contrato 4.2) van siempre con texto e ícono, nunca solo con color.
+Los cuatro estados (contrato 4.2) van siempre con texto y color, nunca solo con color.
 Todas las funciones escapan el texto que reciben antes de ponerlo en HTML.
 """
 from datetime import date, timedelta
@@ -8,13 +8,13 @@ from html import escape
 
 import streamlit as st
 
-# clave del servicio -> (palabra, ícono, color fuerte, fondo suave)
+# clave del servicio -> (palabra, color fuerte, fondo suave)
 # Los colores fuertes tienen contraste suficiente con texto blanco y sobre fondo blanco.
 ESTADOS = {
-    "verde": ("Normal", "✅", "#1B6E2A", "#EEF7EF"),
-    "ambar": ("Atención", "⚠️", "#8A5300", "#FFF6E5"),
-    "rojo": ("Urgente", "🚨", "#B3141C", "#FDECEC"),
-    "sin_dato": ("Sin dato", "❔", "#4B5563", "#F3F4F6"),
+    "verde": ("Normal", "#1B6E2A", "#EEF7EF"),
+    "ambar": ("Atención", "#8A5300", "#FFF6E5"),
+    "rojo": ("Urgente", "#B3141C", "#FDECEC"),
+    "sin_dato": ("Sin dato", "#4B5563", "#F3F4F6"),
 }
 # nivel que ve el cliente -> estado de color. "Sin focos" es verde, con su propio texto.
 ESTADO_DE_NIVEL = {"Urgente": "rojo", "Atención": "ambar", "Normal": "verde", "Sin focos": "verde", "Sin dato": "sin_dato"}
@@ -22,6 +22,8 @@ ORDEN_NIVELES = ["Urgente", "Atención", "Normal", "Sin focos", "Sin dato"]
 
 # Colores del mapa
 MAPA_URGENTE, MAPA_ATENCION, MAPA_RESTO, MAPA_BORDE = "#C8161D", "#F2A100", "#AEB6C0", "#4A0508"
+# Riesgo de fuego (Frente 2): tonos neutros que se oscurecen; rojo solo para Crítico
+MAPA_CLASES = {"Bajo": "#C9D8E6", "Moderado": "#7FA6C9", "Alto": "#2F5F8F", "Crítico": "#C8161D", "Sin dato": "#8C8C8C"}
 
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
          "noviembre", "diciembre"]
@@ -32,7 +34,7 @@ _CSS = """<style>
 .bg-sub {font-size: 1.1rem; color: #374151; margin: 0 0 10px 0;}
 .bg-semaforo {display: flex; align-items: center; gap: 18px; border: 3px solid var(--c); background: var(--f);
   border-radius: 14px; padding: 16px 22px; margin: 8px 0 14px 0; color: #111827;}
-.bg-semaforo .ic {font-size: 3.2rem; line-height: 1;}
+.bg-semaforo .ic {flex: 0 0 52px; width: 52px; height: 52px; border-radius: 50%; background: var(--c);}
 .bg-semaforo .pa {font-size: 2rem; font-weight: 800; color: var(--c); line-height: 1.15;}
 .bg-semaforo .fr {font-size: 1.1rem;}
 .bg-cifras {display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin: 6px 0 14px 0;}
@@ -48,7 +50,15 @@ _CSS = """<style>
 .bg-banner {display: flex; gap: 14px; align-items: flex-start; border-radius: 10px; border-left: 8px solid var(--c);
   background: var(--f); color: #111827; padding: 12px 18px; margin: 8px 0 14px 0; font-size: 1.08rem;}
 .bg-banner.urgente {border: 4px solid var(--c);}
-.bg-banner .ic {font-size: 1.7rem; line-height: 1.2;}
+.bg-par {display: flex; flex-wrap: wrap; gap: 8px 34px; margin: 4px 0;}
+.bg-par .va {font-size: 2.4rem; font-weight: 800; line-height: 1.15;}
+.bg-par .et {font-size: 0.98rem; color: #374151;}
+.bg-kpi .va {font-size: 2rem;}
+.bg-kpi .de {margin-top: 8px;}
+.bg-kpi ul {list-style: none; padding: 0; margin: 8px 0 0 0; font-size: 0.95rem;}
+.bg-kpi li {margin: 3px 0; padding: 0;}
+.bg-kpi li b {display: inline-block; min-width: 54px;}
+.bg-chica {font-size: 0.86rem; color: #4B5563; margin: 2px 0 6px 0;}
 .bg-tabla-marco {overflow-x: auto;}
 table.bg-tabla {width: 100%; border-collapse: collapse; font-size: 1.02rem; color: #111827; background: #FFFFFF;}
 table.bg-tabla th {text-align: left; background: #1F2937; color: #FFFFFF; padding: 9px 10px; font-weight: 700;}
@@ -57,6 +67,7 @@ table.bg-tabla td.num {text-align: right; font-variant-numeric: tabular-nums;}
 table.bg-tabla tr.urgente td:first-child {border-left: 6px solid #B3141C;}
 .bg-leyenda {display: flex; flex-wrap: wrap; gap: 18px; font-size: 1rem; color: #111827; margin: 2px 0 6px 0;}
 .bg-leyenda i {display: inline-block; border-radius: 50%; margin-right: 6px; vertical-align: middle;}
+table.bg-tabla.compacta {font-size: 0.9rem;}
 </style>"""
 
 
@@ -70,7 +81,7 @@ def _datos(estado):
 
 
 def _vars(estado):
-    _, _, color, fondo = _datos(estado)
+    _, color, fondo = _datos(estado)
     return f"--c:{color};--f:{fondo}"
 
 
@@ -82,23 +93,27 @@ def numero(v, decimales=0):
 
 
 def chip(estado, texto=None):
-    """Etiqueta con ícono y palabra del estado."""
-    palabra, icono, _, _ = _datos(estado)
-    return f"<span class='bg-chip' style='{_vars(estado)}'>{icono} {escape(texto or palabra)}</span>"
+    """Etiqueta con la palabra del estado sobre su color."""
+    palabra = _datos(estado)[0]
+    return f"<span class='bg-chip' style='{_vars(estado)}'>{escape(texto or palabra)}</span>"
 
 
 def chip_nivel(nivel):
     return chip(ESTADO_DE_NIVEL.get(nivel, "sin_dato"), nivel)
 
 
-def icono_nivel(nivel):
-    """'🚨 Urgente', para tablas que no admiten HTML."""
-    return f"{_datos(ESTADO_DE_NIVEL.get(nivel, 'sin_dato'))[1]} {nivel}"
+def punto(color, texto, tam=13, borde=""):
+    """Entrada de leyenda: un círculo dibujado con CSS y su texto."""
+    return f"<span><i style='width:{tam}px;height:{tam}px;background:{color};{borde}'></i>{escape(texto)}</span>"
+
+
+def leyenda(entradas):
+    st.markdown("<div class='bg-leyenda'>" + "".join(entradas) + "</div>", unsafe_allow_html=True)
 
 
 def semaforo(estado, frase, titulo="Situación general"):
-    palabra, icono, _, _ = _datos(estado)
-    st.markdown(f"<div class='bg-semaforo' style='{_vars(estado)}' role='status'><span class='ic'>{icono}</span>"
+    palabra = _datos(estado)[0]
+    st.markdown(f"<div class='bg-semaforo' style='{_vars(estado)}' role='status'><span class='ic' aria-hidden='true'></span>"
                 f"<div><div class='fr'>{escape(titulo)}</div><div class='pa'>{palabra}</div>"
                 f"<div class='fr'>{escape(frase)}</div></div></div>", unsafe_allow_html=True)
 
@@ -121,22 +136,34 @@ def tarjetas(lista_html):
 
 
 def banner(estado, texto, titulo=None):
-    _, icono, _, _ = _datos(estado)
     clase = "bg-banner urgente" if estado == "rojo" else "bg-banner"
     cabeza = f"<b>{escape(titulo)}</b><br>" if titulo else ""
-    st.markdown(f"<div class='{clase}' style='{_vars(estado)}' role='alert'><span class='ic'>{icono}</span>"
-                f"<div>{cabeza}{escape(texto)}</div></div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='{clase}' style='{_vars(estado)}' role='alert'><div>{cabeza}{escape(texto)}</div></div>",
+                unsafe_allow_html=True)
 
 
-def tabla_html(encabezados, filas, clases_fila=None, numericas=()):
+def tabla_html(encabezados, filas, clases_fila=None, numericas=(), compacta=False):
     """Tabla grande y legible. Las celdas llegan como HTML ya escapado por quien llama."""
     clases_fila = clases_fila or [""] * len(filas)
     cab = "".join(f"<th>{escape(h)}</th>" for h in encabezados)
     cuerpo = "".join(
         f"<tr class='{cl}'>" + "".join(f"<td class='{'num' if i in numericas else ''}'>{c}</td>" for i, c in enumerate(f)) + "</tr>"
         for f, cl in zip(filas, clases_fila))
-    st.markdown(f"<div class='bg-tabla-marco'><table class='bg-tabla'><thead><tr>{cab}</tr></thead>"
+    st.markdown(f"<div class='bg-tabla-marco'><table class='bg-tabla{' compacta' if compacta else ''}'><thead><tr>{cab}</tr></thead>"
                 f"<tbody>{cuerpo}</tbody></table></div>", unsafe_allow_html=True)
+
+
+def valor_kpi(id_, valor):
+    """Valor de un indicador con su unidad, con decimales suficientes para compararlo con el umbral."""
+    if valor is None or valor != valor:
+        return "Sin dato"
+    formatos = {"nivel_focos": lambda v: f"{v:.1f} %", "alertas_vs_capacidad": lambda v: f"{v:,.0f} municipios",
+                "variacion_interanual": lambda v: f"{v:+,.1f} %", "anticipacion_alerta": lambda v: f"{v:,.0f} días",
+                "riesgo_fuego_inpe": lambda v: f"{v:.3f}", "calidad_aire_pm25": lambda v: f"{v:.1f} ug/m3",
+                "deforestacion_deter": lambda v: f"{v:,.0f} ha", "control_mae_movil": lambda v: f"{v:.3f} focos",
+                "control_recall_alerta": lambda v: f"{v / 100:.3f} ({v:.1f} %)",
+                "control_falsas_alarmas": lambda v: f"{v / 100:.4f} ({v:.2f} %)"}
+    return formatos.get(id_, numero)(valor)
 
 
 def _dia_mes(d):

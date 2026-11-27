@@ -8,6 +8,7 @@ import logging
 
 import streamlit as st
 
+import estilos as E
 import textos as T
 
 COLOR = {"verde": "#2E7D32", "ambar": "#B26A00", "rojo": "#B71C1C", "sin_dato": "#6B7280"}
@@ -48,7 +49,7 @@ def _var(estado) -> str:
 
 def insignia(estado, texto=None) -> str:
     e = estado if estado in COLOR else "sin_dato"
-    return f"<span class='c2-insignia' style='{_var(e)}'>{T.ESTADO_ICONO[e]} {esc(texto or T.ESTADO_PALABRA[e])}</span>"
+    return f"<span class='c2-insignia' style='{_var(e)}'>{esc(texto or T.ESTADO_PALABRA[e])}</span>"
 
 
 def banner(estado, sobre, grande, detalle=""):
@@ -104,10 +105,9 @@ def _plan(servicio, semana):
         st.info(T.QH["plan_vacio"])
         return
     st.caption(T.QH["plan_nota"])
-    filas = [[f"<b>{esc(r.estado_nombre)}</b> ({esc(r.uf)})", int(r.urgente), int(r.atencion), int(r.normal), int(r.sin_focos),
+    filas = [[f"<b>{esc(r.estado_nombre)}</b> ({esc(r.uf)})", int(r.urgente), int(r.atencion), int(r.sin_alerta),
               insignia(r.estado) + " " + esc(r.accion_principal), esc(r.avisar_a)] for r in p.itertuples()]
-    tabla([T.QH[k] for k in ("col_estado", "col_urgente", "col_atencion", "col_normal", "col_sin_focos", "col_accion",
-                             "col_avisar")], filas)
+    tabla([T.QH[k] for k in ("col_estado", "col_urgente", "col_atencion", "col_sin_alerta", "col_accion", "col_avisar")], filas)
 
 
 def _senal(columna, titulo, estado, lectura, estrategia):
@@ -138,6 +138,7 @@ def _senales(servicio, semana, est):
 
 
 def render(servicio):
+    from paginas.inicio import banner_capacidad  # import tardío: inicio no depende de esta página
     estilos()
     st.header(T.QH["titulo"])
     try:
@@ -150,16 +151,19 @@ def render(servicio):
         if resumen.get("semana") != semana:
             st.caption(f"Datos de ejemplo de la {T.semana_corta(resumen['semana']).lower()}.")
         _banner_hoy(servicio, semana, resumen, est)
-        if int(resumen["n_alertas"]) > int(resumen["capacidad"]) and "sobre_capacidad" in est:
-            e = est["sobre_capacidad"]
-            st.warning(f"🟠 **{T.QH['capacidad_sobre']}.** {resumen['mensaje_capacidad']} {e['accion_semana']}")
+        E.aplicar()
+        kpis = {k["id"]: k for k in servicio.resumen_kpis(resumen.get("semana", semana))}
+        if banner_capacidad(servicio, kpis, resumen):
+            if "sobre_capacidad" in est:
+                e = est["sobre_capacidad"]
+                st.markdown(f"**{T.QH['senal_hacer']}:** {e['accion_inmediata']} {e['accion_semana']}")
         else:
             st.caption(resumen["mensaje_capacidad"])
         _tabla_niveles(est)
         _plan(servicio, semana)
         _senales(servicio, semana, est)
         if estrategias:
-            st.info("ℹ️ " + estrategias[0]["aviso"])
+            st.info(estrategias[0]["aviso"])
     except Exception as e:  # noqa: BLE001
         logging.getLogger(__name__).exception("Qué hacer: %s", e)
         st.error(T.QH["error"])

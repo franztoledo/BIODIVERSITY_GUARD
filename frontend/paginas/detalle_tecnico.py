@@ -17,7 +17,6 @@ X = T.DT
 # ------------------------------------------------------------ estilo
 ROJO, AMBAR, VERDE, GRIS = "#B71C1C", "#B26A00", "#2E7D32", "#6B7280"
 AZUL, AZUL_CLARO = "#1F5A8C", "#9DB7CF"
-ICONO = T.ESTADO_ICONO
 TEXTO = X["colores"]
 COLOR_E = {"verde": VERDE, "ambar": AMBAR, "rojo": ROJO, "sin_dato": GRIS}
 # Rojo solo para Muy elevado y Crítico; el resto en tonos neutros
@@ -26,7 +25,6 @@ COLOR_CLASE = {"Bajo": "#D6DEE6", "Moderado": "#9DB7CF", "Alto": "#4F7399", "Cr�
 ORDEN_CLASE = ["Bajo", "Moderado", "Alto", "Crítico", "Sin dato"]
 ORDEN_NIVEL = ["Sin focos", "Habitual", "Elevado", "Muy elevado"]
 ESTADO_COLOR = {"estable": VERDE, "vigilancia": AMBAR, "reentrenar": ROJO, "sin_dato": GRIS}
-ESTADO_ICONO = {"estable": "🟢", "vigilancia": "🟠", "reentrenar": "🔴", "sin_dato": "⚪"}
 
 _CSS = """<style>
 .dt-kpis {display:grid; grid-template-columns:repeat(auto-fill, minmax(max(215px, calc((100% - 42px) / 4)), 1fr)); gap:14px; margin:8px 0 14px 0;}
@@ -82,22 +80,23 @@ def fmt(v, unidad=""):
 def cabecera(SEM, EST):
     e = EST.get("estado", "sin_dato")
     st.markdown(f"<div class='dt-estado' style='--c:{ESTADO_COLOR.get(e, GRIS)}'><b>Semana {SEM}</b> · "
-                f"{X['estado_modelo']}: {ESTADO_ICONO.get(e, '⚪')} <b>{e.capitalize()}</b>"
+                f"{X['estado_modelo']}: <b>{e.replace('_', ' ').capitalize()}</b>"
                 f" · <span style='font-size:.85rem'>{EST.get('mensaje', '')}</span></div>", unsafe_allow_html=True)
 
 
-def tarjeta(k):
+def tarjeta(k, ficha=None):
     e = k["estado"]
     if e == "sin_dato" or k["valor"] is None:
         val = T.SIN_DATO
     else:
         val = fmt(k["valor"])
-    inv = k["umbral_rojo"] < k["umbral_ambar"]
-    sentido = "Menos de" if inv else "Más de"
+    # los límites y su sentido salen de la ficha: así no se puede invertir un "más de" por un "menos de"
+    um = (ficha or {}).get("umbral", {})
+    rangos = " · ".join(f"{TEXTO[n]}: {tx}" for n, tx in um.items() if n in TEXTO) or X["sin_ficha"]
     return (f"<div class='dt-kpi' style='--c:{COLOR_E[e]}'><div class='n'>{k['nombre']}</div>"
             f"<div class='v'>{val}</div><div class='u'>{k['unidad'] if val != T.SIN_DATO else ''}</div>"
-            f"<span class='e'>{ICONO[e]} {TEXTO[e]}</span>"
-            f"<div class='t'>Ámbar: {'no se usa' if k['umbral_ambar'] == k['umbral_rojo'] else sentido.lower() + ' ' + fmt(k['umbral_ambar'])} · Rojo: {sentido.lower()} {fmt(k['umbral_rojo'])}</div>"
+            f"<span class='e'>{TEXTO[e]}</span>"
+            f"<div class='t'>{rangos}</div>"
             f"<div class='l'>{k['lectura']}</div></div>")
 
 
@@ -107,9 +106,10 @@ def p_panel(SV, SEM, V, EST):
     if not kp:
         st.info(X["sin_kpi"])
     else:
-        st.markdown("<div class='dt-kpis'>" + "".join(tarjeta(k) for k in kp) + "</div>", unsafe_allow_html=True)
+        fi = c_fichas(SV, V)
+        st.markdown("<div class='dt-kpis'>" + "".join(tarjeta(k, fi.get(k["id"])) for k in kp) + "</div>", unsafe_allow_html=True)
+        st.caption(X["umbrales_proporcion"])
         with st.expander(X["ficha_titulo"]):
-            fi = c_fichas(SV, V)
             tabs = st.tabs([k["nombre"] for k in kp])
             for t, k in zip(tabs, kp):
                 with t:
@@ -124,7 +124,7 @@ def p_panel(SV, SEM, V, EST):
                     st.markdown(f"**Qué mide.** {f.get('que_mide', '')}")
                     st.markdown(f"**Fórmula.** {f.get('formula', '')}")
                     if isinstance(um, dict):
-                        st.markdown("**Umbral.** " + " · ".join(f"{ICONO.get(n, '')} {n.capitalize()}: {tx}" for n, tx in um.items()))
+                        st.markdown("**Umbral.** " + " · ".join(f"{TEXTO.get(n, n)}: {tx}" for n, tx in um.items()))
                     st.markdown(f"**Base del umbral, dato pasado.** {b.get('dato_pasado') or b.get('dato pasado', '')}")
                     st.markdown(f"**Base del umbral, negocio.** {b.get('negocio') or b.get('experiencia del negocio', '')}")
                     st.markdown(f"**Limitaciones.** {f.get('limitaciones', '')}")
@@ -138,7 +138,7 @@ def p_panel(SV, SEM, V, EST):
     txt = f"<b>{len(sel)} municipios en alerta</b>" + (f"; capacidad base {fmt(cap)}" if cap is not None else "")
     if cap is not None:
         txt += " · " + (X["dentro_capacidad"] if len(sel) <= cap else X["sobre_capacidad"])
-    st.markdown(f"<div class='dt-banner' style='--c:{COLOR_E[est_al]}'>{ICONO[est_al]} {txt}</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='dt-banner' style='--c:{COLOR_E[est_al]}'><b>{TEXTO[est_al]}.</b> {txt}</div>", unsafe_allow_html=True)
     if sel.empty:
         st.success(X["sin_alertas"])
         return
@@ -154,7 +154,7 @@ def p_panel(SV, SEM, V, EST):
         return f"color:{ROJO};font-weight:700" if v in ("Muy elevado", "Crítico") else ""
     st.dataframe(t[cols].style.map(pinta, subset=["Nivel de focos", "Clase de riesgo"])
                  .format({"Focos 7 d": "{:.1f}", "Focos 30 d": "{:.1f}", "Prob. crítico": "{:.0%}"}, na_rep=T.SIN_DATO),
-                 hide_index=True, use_container_width=True, height=360)
+                 hide_index=True, width="stretch", height=360)
 
 
 # ------------------------------------------------------------ 2. Proyección
@@ -177,14 +177,14 @@ def p_proy(SV, SEM, V, EST):
         f = px.bar(m, x="uf", y="Focos", color="Horizonte", barmode="group", color_discrete_map={"7 días": AZUL, "30 días": AZUL_CLARO},
                    labels={"uf": "Estado"})
         f.update_layout(height=340, margin=dict(t=10, b=10), legend=dict(orientation="h", y=1.1))
-        st.plotly_chart(f, use_container_width=True)
+        st.plotly_chart(f, width="stretch")
     with c2:
         st.markdown(f"**{X['por_municipio']}**")
         top = d.sort_values("focos_7d", ascending=False).head(15).iloc[::-1]
         f = go.Figure([go.Bar(y=top.municipio_norm + " (" + top.uf + ")", x=top.focos_7d, name="7 días", orientation="h", marker_color=AZUL),
                        go.Bar(y=top.municipio_norm + " (" + top.uf + ")", x=top.focos_30d, name="30 días", orientation="h", marker_color=AZUL_CLARO)])
         f.update_layout(height=340, margin=dict(t=10, b=10), barmode="group", legend=dict(orientation="h", y=1.1))
-        st.plotly_chart(f, use_container_width=True)
+        st.plotly_chart(f, width="stretch")
     st.markdown(f"**{X['real_vs_pred']}**")
     s = c_serie(SV, ufp, V)
     if not vacio(s):
@@ -192,7 +192,7 @@ def p_proy(SV, SEM, V, EST):
         f.add_scatter(x=s.semana, y=s.real_7d, name="Real", line=dict(color=AZUL, width=2), connectgaps=False)
         f.add_scatter(x=s.semana, y=s.pred_7d, name="Predicho", line=dict(color="#E69F00", width=2, dash="dot"))
         f.update_layout(height=320, margin=dict(t=10, b=10), legend=dict(orientation="h", y=1.1), yaxis_title="Focos")
-        st.plotly_chart(f, use_container_width=True)
+        st.plotly_chart(f, width="stretch")
         if s.real_7d.isna().any():
             st.caption(X["sin_linea"])
     st.markdown(f"**{X['mapa']}**")
@@ -208,7 +208,7 @@ def p_proy(SV, SEM, V, EST):
                        hover_data={"uf": True, "focos_7d": ":.1f", "focos_30d": ":.1f", "lat": False, "lon": False, "tam": False},
                        zoom=3.2 if ufp is None else 5, height=520, map_style="carto-positron", labels={"nivel_focos": "Nivel de focos"})
     f.update_layout(margin=dict(t=0, b=0, l=0, r=0))
-    st.plotly_chart(f, use_container_width=True)
+    st.plotly_chart(f, width="stretch")
 
 
 # ------------------------------------------------------------ 3. Riesgo de fuego
@@ -226,7 +226,7 @@ def p_riesgo(SV, SEM, V, EST):
         f = px.bar(g, x="uf", y="Municipios", color="clase_riesgo", color_discrete_map=COLOR_CLASE,
                    category_orders={"clase_riesgo": ORDEN_CLASE}, labels={"uf": "Estado", "clase_riesgo": "Clase"})
         f.update_layout(height=380, margin=dict(t=10, b=10), legend=dict(orientation="h", y=1.12))
-        st.plotly_chart(f, use_container_width=True)
+        st.plotly_chart(f, width="stretch")
     with c2:
         st.markdown(f"**{X['riesgo_top']}**")
         t = x.dropna(subset=["prob_critico"]).sort_values("prob_critico", ascending=False).head(15)
@@ -234,7 +234,7 @@ def p_riesgo(SV, SEM, V, EST):
             f = px.bar(t.iloc[::-1], x="prob_critico", y=t.iloc[::-1].municipio_norm + " (" + t.iloc[::-1].uf + ")",
                        labels={"prob_critico": "Prob. crítico", "y": ""}, color_discrete_sequence=[ROJO])
             f.update_layout(height=380, margin=dict(t=10, b=10), xaxis_tickformat=".0%")
-            st.plotly_chart(f, use_container_width=True)
+            st.plotly_chart(f, width="stretch")
     if sd:
         st.caption(X["riesgo_sin_clase"].format(n=sd))
     st.markdown(f"**{X['riesgo_tabla']}**")
@@ -243,7 +243,7 @@ def p_riesgo(SV, SEM, V, EST):
     t.columns = ["Municipio", "Estado", "Clase", "Bajo", "Moderado", "Alto", "Crítico"]
     pc = lambda v: f"color:{ROJO};font-weight:700" if v == "Crítico" else ""  # noqa: E731
     st.dataframe(t.style.map(pc, subset=["Clase"]).format({c: "{:.0%}" for c in ["Bajo", "Moderado", "Alto", "Crítico"]}, na_rep=T.SIN_DATO),
-                 hide_index=True, use_container_width=True, height=380)
+                 hide_index=True, width="stretch", height=380)
 
 
 # ------------------------------------------------------------ 4. Contexto
@@ -279,7 +279,7 @@ def p_ctx(SV, SEM, V, EST):
             else:
                 f = px.bar(d, x="uf", y="riesgo_fuego_promedio", color_discrete_sequence=[AZUL])
             f.update_layout(height=360, margin=dict(t=10), xaxis_title="Estado", yaxis_title="Riesgo de fuego promedio")
-            st.plotly_chart(f, use_container_width=True)
+            st.plotly_chart(f, width="stretch")
     with t2:
         d = c.dropna(subset=["pm2_5"]).sort_values("pm2_5", ascending=False)
         if not vacio(d, X["sin_pm"]):
@@ -293,21 +293,15 @@ def p_ctx(SV, SEM, V, EST):
             else:
                 f = px.bar(d, x="uf", y="pm2_5", color_discrete_sequence=[AZUL])
             f.update_layout(height=360, margin=dict(t=10), xaxis_title="Estado", yaxis_title="PM2.5 (µg/m³)")
-            st.plotly_chart(f, use_container_width=True)
+            st.plotly_chart(f, width="stretch")
     with t3:
         d = c.dropna(subset=["deter_area_ha"]).sort_values("deter_area_ha", ascending=False)
         if not vacio(d, X["sin_deter"]):
-            u = um.get("deter", {})
-            if u:
-                d["Nivel"] = [nivel3(v, u["ambar"], u["rojo"]) for v in d.deter_area_ha]
-                f = px.bar(d, x="uf", y="deter_area_ha", color="Nivel", color_discrete_map=COL3)
-                f.add_hline(y=u["ambar"], line_dash="dot", line_color=GRIS, annotation_text=f"Intermedio {fmt(u['ambar'])}")
-                f.add_hline(y=u["rojo"], line_dash="dash", line_color=ROJO, annotation_text=f"Crítico {fmt(u['rojo'])}")
-                st.caption(f"Umbrales ({u.get('unidad', '')}): {u.get('fuente', '')}.")
-            else:
-                f = px.bar(d, x="uf", y="deter_area_ha", color_discrete_sequence=[AZUL])
+            # sin comparación: los umbrales son de la suma de todos los estados
+            st.caption(X["deter_nota"])
+            f = px.bar(d, x="uf", y="deter_area_ha", color_discrete_sequence=[AZUL])
             f.update_layout(height=360, margin=dict(t=10), xaxis_title="Estado", yaxis_title="Área deforestada (ha)")
-            st.plotly_chart(f, use_container_width=True)
+            st.plotly_chart(f, width="stretch")
 
 
 # ------------------------------------------------------------ 5. Control
@@ -319,12 +313,13 @@ def p_ctrl(SV, SEM, V, EST):
     if e == "reentrenar":
         st.error(f"{X['ctrl_reentrenar']} {EST.get('mensaje', '')}")
     elif e == "vigilancia":
-        st.warning(f"🟠 {EST.get('mensaje', '')}")
+        st.warning(EST.get("mensaje", ""))
     else:
-        st.success(f"🟢 {EST.get('mensaje', '')}")
+        st.success(EST.get("mensaje", ""))
     u = EST.get("umbrales", {})
     st.caption(X["ctrl_fuera"].format(n=EST.get("semanas_fuera_umbral", 0)))
-    tit = X["ctrl_series"]
+    p = SV.parametros_control()
+    tit = [t.format(error=p["ventana_error"], alertas=p["ventana_alertas"]) for t in X["ctrl_series"]]
     series = [("mae_movil_4s", tit[0], u.get("mae_movil_max"), "máximo", 1),
               ("recall_alerta", tit[1], u.get("recall_alerta_min"), "mínimo", 100),
               ("falsas_alarmas", tit[2], u.get("falsas_alarmas_max"), "máximo", 100)]
@@ -337,12 +332,12 @@ def p_ctrl(SV, SEM, V, EST):
                 f.add_hline(y=umb * esc, line_dash="dash", line_color=ROJO,
                             annotation_text=f"Umbral {tipo}: {fmt(umb * esc)}", annotation_position="top left")
             f.update_layout(height=320, margin=dict(t=40, b=10, l=10, r=10), title=dict(text=titulo, font=dict(size=14)), showlegend=False)
-            st.plotly_chart(f, use_container_width=True)
+            st.plotly_chart(f, width="stretch")
     t = k.rename(columns={"semana_base": "Semana", "mae_movil_4s": "Error móvil 4 s", "recall_alerta": "Recall", "falsas_alarmas": "Falsas alarmas", "estado": "Estado"})
-    t["Estado"] = t["Estado"].map({"dentro": "🟢 Dentro", "fuera": "🔴 Fuera de umbral"}).fillna(t["Estado"])
+    t["Estado"] = t["Estado"].map({"dentro": "Dentro", "fuera": "Fuera de umbral"}).fillna(t["Estado"])
     with st.expander(X["ctrl_tabla"]):
         st.dataframe(t.sort_values("Semana", ascending=False).style.format({"Error móvil 4 s": "{:.2f}", "Recall": "{:.1%}", "Falsas alarmas": "{:.1%}"}, na_rep=T.SIN_DATO),
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, width="stretch")
 
 
 def render(servicio):
