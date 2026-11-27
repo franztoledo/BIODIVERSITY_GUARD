@@ -21,7 +21,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from backend import servicio as S  # noqa: E402
 from backend.api import app  # noqa: E402
-from backend.base_datos import DIR_SIMULADO  # noqa: E402
+from backend.base_datos import DIR_SIMULADO, preparar_postgres_de_prueba  # noqa: E402
+
+preparar_postgres_de_prueba()
 
 fallos = []
 

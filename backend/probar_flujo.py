@@ -1,7 +1,10 @@
 """Prueba obligatoria del flujo: (1) las predicciones guardadas en la base coinciden con las de aplicar los modelos a PREPARADO,
 (2) prueba de estres de la ingesta. Usa una base temporal (no toca backend/biodiversity_guard.db). Imprime OK o FALLA.
 Uso: python backend/probar_flujo.py
+     DATABASE_URL=postgresql://postgres@127.0.0.1:5432/bg_prueba python backend/probar_flujo.py   (solo PostgreSQL local; borra sus tablas)
 """
+import os
+import pickle
 import shutil
 import sys
 import tempfile
@@ -14,16 +17,17 @@ sys.path.insert(0, str(RAIZ))
 import numpy as np
 import pandas as pd
 
-from backend.base_datos import DIR_SIMULADO, conectar, ingestar_semana
+from backend.base_datos import DIR_SIMULADO, ingestar_semana, preparar_postgres_de_prueba
 from backend.crear_base import crear_base
 from backend.demo_flujo import correr_flujo
 from ia_models.pipeline import CLAVE, CLASES, cargar_modelos
 
 TOL = 1e-6
+PG = preparar_postgres_de_prueba()
 tmp = Path(tempfile.mkdtemp(prefix="bg_prueba_"))
 try:
     t0 = time.time()
-    conn = crear_base(tmp / "prueba.db", carpeta_simulada=DIR_SIMULADO)
+    conn = crear_base(PG or tmp / "prueba.db", carpeta_simulada=DIR_SIMULADO)
     correr_flujo(conn, imprimir=False)
     t_flujo = time.time() - t0
     print(f"Flujo completo de 2026 por la base: {t_flujo:,.1f} s (incluye crear la base)")
@@ -33,7 +37,10 @@ try:
     meta, M = mod["meta"], mod["modelos"]
     prep = pd.read_csv(RAIZ / "datos" / "datasets_preparation" / "dataset_panel_PREPARADO.csv", parse_dates=["semana"])
     prep = prep[prep["particion"] == "flujo_2026"].sort_values(["semana"] + CLAVE).reset_index(drop=True)
-    bd = pd.read_sql_query("SELECT * FROM predicciones WHERE semana_base >= '2026-01-05'", conn, parse_dates=["semana_base"]).sort_values(["semana_base"] + CLAVE).reset_index(drop=True)
+    bd = conn.leer("SELECT * FROM predicciones WHERE semana_base >= '2026-01-05'", parse_dates=["semana_base"]).sort_values(["semana_base"] + CLAVE).reset_index(drop=True)
+    if os.environ.get("BG_VOLCADO"):
+        with open(os.environ["BG_VOLCADO"], "wb") as f_:
+            pickle.dump({"predicciones": bd.drop(columns="fecha_prediccion"), "kpis": conn.leer("SELECT * FROM kpis_control ORDER BY semana_base")}, f_)
     assert len(bd) == len(prep), (len(bd), len(prep))
     assert (bd[["semana_base"] + CLAVE].to_numpy() == prep[["semana"] + CLAVE].to_numpy()).all()
     v = {t: meta["modelos"][t]["variables"] for t in M}
@@ -53,12 +60,12 @@ try:
 
     # 2. prueba de estres: la base debe quedar sin cambios (las observaciones y las predicciones); solo se agrega el registro en `ingestas`
     def foto():
-        return (conn.execute("SELECT COUNT(*), SUM(num_incendios), SUM(RH2M) FROM observaciones_semanales").fetchone(),
+        return (conn.execute("SELECT COUNT(*), SUM(num_incendios), SUM(\"RH2M\") FROM observaciones_semanales").fetchone(),
                 conn.execute("SELECT COUNT(*), SUM(focos_7d) FROM predicciones").fetchone(), conn.execute("SELECT MAX(semana) FROM observaciones_semanales").fetchone())
 
     # estado de partida para los casos: base con el historial y la semana 2026-01-05 ya ingestada
     conn.close()
-    conn = crear_base(tmp / "estres.db", carpeta_simulada=DIR_SIMULADO)
+    conn = crear_base(PG or tmp / "estres.db", carpeta_simulada=DIR_SIMULADO)
     ok, msg, _ = ingestar_semana(conn, DIR_SIMULADO / "semana_2026-01-05.csv")
     assert ok, msg
     carpeta = tmp / "casos"
