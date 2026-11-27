@@ -3,11 +3,13 @@
 Convención para cada módulo de página (la usa app.py):
 
     def mostrar(sv, semana: str) -> None
+    def render(sv) -> None        # alternativa: lee la semana de st.session_state[CLAVE_SEMANA]
 
 `sv` es el servicio (real o de ejemplo) y `semana` la semana elegida en la barra lateral.
 Un módulo que aún no existe se muestra como "en construcción".
 
-Después de cargar una semana, la página de carga debe llamar a `ir_a_semana(semana)`.
+Cuando entra una semana nueva, app.py la selecciona sola en la siguiente ejecución; `ir_a_semana(semana)` lo fuerza.
+Para abrir otra página: st.session_state[CLAVE_PAGINA] = "<título de la página>".
 """
 import pandas as pd
 import streamlit as st
@@ -15,6 +17,7 @@ import streamlit as st
 # Claves de st.session_state
 CLAVE_SEMANA = "semana_sel"        # semana elegida (la usa el selector de la barra lateral)
 CLAVE_PENDIENTE = "semana_nueva"   # semana a la que hay que saltar en la siguiente ejecución
+CLAVE_PAGINA = "pagina"            # título de la página que hay que abrir en la siguiente ejecución
 
 
 def ir_a_semana(semana: str):

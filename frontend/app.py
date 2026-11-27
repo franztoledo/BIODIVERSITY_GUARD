@@ -43,14 +43,19 @@ def _pagina(modulo, titulo, icono, ruta):
             st.markdown(f"<div class='bg-titular'>{titulo}</div>", unsafe_allow_html=True)
             E.banner("sin_dato", "Esta página todavía no está disponible.", "En construcción")
             return
-        importlib.import_module(f"paginas.{modulo}").mostrar(SV, st.session_state[P.CLAVE_SEMANA])
+        pagina = importlib.import_module(f"paginas.{modulo}")
+        if hasattr(pagina, "mostrar"):
+            pagina.mostrar(SV, st.session_state[P.CLAVE_SEMANA])
+        else:  # páginas que leen la semana de st.session_state
+            pagina.render(SV)
 
     return st.Page(dibujar, title=titulo, icon=icono, url_path=ruta, default=modulo == "inicio")
 
 
 E.aplicar()
-nav = st.navigation({"": [_pagina(*p) for p in PAGINAS],
-                     "Para el equipo técnico": [_pagina(*p) for p in PAGINAS_TECNICAS]}, expanded=True)
+principales = {p[1]: _pagina(*p) for p in PAGINAS}
+tecnicas = {p[1]: _pagina(*p) for p in PAGINAS_TECNICAS}
+nav = st.navigation({"": list(principales.values()), "Para el equipo técnico": list(tecnicas.values())}, expanded=True)
 
 # ------------------------------------------------------------ semana elegida
 semanas = SV.semanas_disponibles()
@@ -65,6 +70,10 @@ elif st.session_state.get(P.CLAVE_SEMANA) not in semanas:     # primera visita
 else:
     st.session_state[P.CLAVE_SEMANA] = st.session_state[P.CLAVE_SEMANA]  # conserva la elección al cambiar de página
 st.session_state["ultima_vista"] = ultima
+
+destino = st.session_state.pop(P.CLAVE_PAGINA, None)          # una página pidió abrir otra, por su título
+if destino != nav.title and destino in {**principales, **tecnicas}:
+    st.switch_page({**principales, **tecnicas}[destino])
 
 # ------------------------------------------------------------ barra lateral
 info = SV.info_base()
