@@ -1,6 +1,6 @@
-"""Servicio real de BIODIVERSITY-GUARD-Predict: mismo contrato que frontend/servicio_stub.py, leyendo de la base SQLite y de kpis.py.
+"""Servicio real de BIODIVERSITY-GUARD-Predict: mismo contrato que frontend/servicio_stub.py, leyendo de la base y de kpis.py.
 
-Base de datos: ruta en la variable de entorno BG_DB (por defecto backend/biodiversity_guard.db). Si no existe se crea al primer uso
+Base de datos: PostgreSQL si existe DATABASE_URL (si esta vacia se carga la semilla); si no, SQLite en la ruta en la variable de entorno BG_DB (por defecto backend/biodiversity_guard.db). Si no existe se crea al primer uso
 (crear_base + precarga de las semanas de 2026 hasta PRECARGA_HASTA, unos 30 a 90 s). Las semanas siguientes de datos/modulo_ia_simulado/
 quedan para "Simular siguiente semana" y para subir por la pagina de Ingesta.
 
@@ -24,7 +24,8 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from backend import kpis as K  # noqa: E402
-from backend.base_datos import COLUMNAS_PANEL, DIR_SIMULADO, RUTA_DB, conectar, ingestar_semana, predecir_semana, validar_archivo  # noqa: E402
+from backend.base_datos import (COLUMNAS_PANEL, DIR_SIMULADO, RUTA_DB, TABLAS, conectar, ingestar_semana, mas7_sql, predecir_semana,  # noqa: E402
+                                url_postgres, validar_archivo)
 from ia_models.pipeline import cargar_metadata  # noqa: E402
 
 PRECARGA_HASTA = "2026-08-31"  # ultima semana de 2026 ya ingestada en la base de demostracion; las siguientes se simulan o se suben
@@ -120,7 +121,35 @@ def _copiar_semilla(destino: Path) -> bool:
     return True
 
 
+_PG_LISTA: set = set()  # URL de PostgreSQL ya comprobadas en este proceso
+
+
+def _asegurar_postgres(url: str):
+    """Comprueba que la base PostgreSQL tenga datos; si esta vacia la carga desde la semilla (idempotente). Nunca borra nada."""
+    if url in _PG_LISTA:
+        return
+    with _BLOQUEO:
+        if url in _PG_LISTA:
+            return
+        c = conectar(url)
+        try:
+            hay = c.execute("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'predicciones'").fetchone()[0]
+            filas = c.execute("SELECT COUNT(*) FROM predicciones").fetchone()[0] if hay else 0
+        finally:
+            c.close()
+        if not filas:
+            from backend.migrar_a_postgres import migrar  # import tardio: solo hace falta con la base vacia
+
+            _progreso("Base PostgreSQL vacía: cargando la semilla...")
+            migrar(url, SEMILLA, imprimir=_progreso)
+        _PG_LISTA.add(url)
+
+
 def _asegurar_base():
+    url = url_postgres()
+    if url:
+        _asegurar_postgres(url)
+        return
     r = ruta_db()
     if r.exists():
         return
@@ -147,13 +176,13 @@ def _asegurar_base():
 
 def _conn():
     _asegurar_base()
-    return conectar(ruta_db())
+    return conectar(url_postgres() or ruta_db())
 
 
 def _q(sql, params=(), parse_dates=None) -> pd.DataFrame:
     c = _conn()
     try:
-        return pd.read_sql_query(sql, c, params=params, parse_dates=parse_dates)
+        return c.leer(sql, params, parse_dates=parse_dates)
     finally:
         c.close()
 
@@ -182,11 +211,11 @@ def _version_cache() -> str:
 
 # ------------------------------------------------------------ predicciones
 def _obs_semana(semana: str) -> pd.DataFrame:
-    return _q("SELECT * FROM observaciones_semanales WHERE semana = ?", (semana,))
+    return _q("SELECT * FROM observaciones_semanales WHERE semana = ? ORDER BY municipio_norm, uf", (semana,))
 
 
 def _pred_semana(semana: str) -> pd.DataFrame:
-    return _q("SELECT * FROM predicciones WHERE semana_base = ?", (semana,))
+    return _q("SELECT * FROM predicciones WHERE semana_base = ? ORDER BY municipio_norm, uf", (semana,))
 
 
 def predicciones(semana, uf=None) -> pd.DataFrame:
@@ -196,7 +225,8 @@ def predicciones(semana, uf=None) -> pd.DataFrame:
               FROM predicciones p
               LEFT JOIN municipios m ON m.municipio_norm = p.municipio_norm AND m.uf = p.uf
               LEFT JOIN observaciones_semanales o ON o.semana = ? AND o.municipio_norm = p.municipio_norm AND o.uf = p.uf
-              WHERE p.semana_base = ?""", (_mas7(s), s))
+              WHERE p.semana_base = ?
+              ORDER BY p.municipio_norm, p.uf""", (_mas7(s), s))
     if uf:
         d = d[d.uf == uf]
     d["es_alerta"] = d["es_alerta"].astype(bool)
@@ -213,10 +243,11 @@ def tabla_alertas(semana) -> pd.DataFrame:
 
 def _real_vs_pred_todo() -> pd.DataFrame:
     """semana_base, municipio, uf, predicho (focos 7 d) y real (focos observados en la semana siguiente, nulo si aun no existe)."""
-    return _q("""SELECT p.semana_base, p.municipio_norm, p.uf, p.focos_7d AS predicho, o.num_incendios AS real
+    return _q(f"""SELECT p.semana_base, p.municipio_norm, p.uf, p.focos_7d AS predicho, o.num_incendios AS real
                  FROM predicciones p
                  LEFT JOIN observaciones_semanales o ON o.municipio_norm = p.municipio_norm AND o.uf = p.uf
-                      AND o.semana = date(p.semana_base, '+7 days')""")
+                      AND o.semana = {mas7_sql('p.semana_base')}
+                 ORDER BY p.semana_base, p.municipio_norm, p.uf""")
 
 
 def serie_real_vs_predicho(uf=None) -> pd.DataFrame:
@@ -362,25 +393,29 @@ def validar_semana(archivo_bytes, nombre) -> dict:
         _limpiar(ruta)
 
 
+def _marcar_ultima_ingesta(conn, mensaje: str):
+    conn.execute("UPDATE ingestas SET mensaje = ? WHERE id = (SELECT MAX(id) FROM ingestas)", (mensaje,))
+
+
 def _ingestar(ruta: Path, modo: str) -> dict:
     with _BLOQUEO:
         conn = _conn()
+        semana = None
         try:
-            df, semana, error = validar_archivo(conn, ruta)
-            ok, msg, _ = ingestar_semana(conn, ruta)  # si falla deja el registro 'rechazada' y no guarda nada
-            if not ok:
-                conn.execute("UPDATE ingestas SET mensaje = ? WHERE id = (SELECT MAX(id) FROM ingestas)", (f"{modo}: {msg}",))
-                conn.commit()
-                return dict(ok=False, mensaje=f"Semana rechazada: {msg}.", semana=None if semana is None else str(semana.date()), n_alertas=0)
-            conn.execute("UPDATE ingestas SET mensaje = ? WHERE id = (SELECT MAX(id) FROM ingestas)", (f"{modo}: {ruta.name}",))
-            conn.commit()
             try:
-                R = predecir_semana(conn, semana)
-            except Exception as e:  # noqa: BLE001  la semana ya esta guardada pero sin prediccion: se deshace para no dejar la base a medias
-                with conn:
-                    conn.execute("DELETE FROM observaciones_semanales WHERE semana = ?", (str(semana.date()),))
-                    conn.execute("UPDATE ingestas SET estado = 'rechazada', mensaje = ? WHERE id = (SELECT MAX(id) FROM ingestas)", (f"{modo}: error al predecir: {e}",))
-                return dict(ok=False, mensaje=f"No se pudo calcular la proyección: {e}", semana=str(semana.date()), n_alertas=0)
+                with conn.transaccion():  # semana y proyeccion juntas: o quedan las dos o ninguna
+                    df, semana, error = validar_archivo(conn, ruta)
+                    ok, msg, _ = ingestar_semana(conn, ruta)  # si falla deja el registro 'rechazada' y no guarda nada
+                    _marcar_ultima_ingesta(conn, f"{modo}: {ruta.name if ok else msg}")
+                    if not ok:
+                        return dict(ok=False, mensaje=f"Semana rechazada: {msg}.", semana=None if semana is None else str(semana.date()), n_alertas=0)
+                    R = predecir_semana(conn, semana)
+            except Exception as e:  # noqa: BLE001  todo quedo deshecho; se deja constancia del rechazo
+                s_ = None if semana is None else str(semana.date())
+                with conn.transaccion():
+                    conn.execute("INSERT INTO ingestas (semana, filas, estado, mensaje, fecha) VALUES (?, 0, 'rechazada', ?, ?)",
+                                 (s_, f"{modo}: error al guardar o predecir: {e}", time.strftime("%Y-%m-%d %H:%M:%S")))
+                return dict(ok=False, mensaje=f"No se pudo calcular la proyección: {e}", semana=s_, n_alertas=0)
             n = int(R["es_alerta"].sum())
             return dict(ok=True, mensaje=f"Semana {semana.date()} cargada y proyectada: {n} municipios en alerta.", semana=str(semana.date()), n_alertas=n)
         finally:
@@ -401,6 +436,47 @@ def simular_siguiente_semana() -> dict:
     if not ruta.exists():
         return dict(ok=False, mensaje=f"No hay más semanas simuladas: falta {ruta.name} en datos/modulo_ia_simulado.", semana=None, n_alertas=0)
     return _ingestar(ruta, "simulación")
+
+
+def reemplazar_ultima_semana(archivo_bytes, nombre) -> dict:
+    """Corrige la ULTIMA semana cargada: borra sus observaciones, predicciones y el KPI de control asociado y la vuelve a ingestar.
+
+    Todo en una sola transaccion: si algo falla queda como estaba. Devuelve dict(ok, mensaje, semana, n_alertas)."""
+    ruta = _guardar_temp(archivo_bytes, nombre)
+    try:
+        with _BLOQUEO:
+            conn = _conn()
+            semana = None
+            try:
+                ultima = conn.execute("SELECT MAX(semana) FROM observaciones_semanales").fetchone()[0]
+                if ultima <= SEMANA_FIN_HISTORIAL:
+                    return dict(ok=False, mensaje="No hay ninguna semana cargada después del historial inicial; no hay nada que corregir.", semana=None, n_alertas=0)
+                df, semana, error = validar_archivo(conn, ruta, semana_esperada=ultima)
+                if error:
+                    with conn.transaccion():
+                        conn.execute("INSERT INTO ingestas (semana, filas, estado, mensaje, fecha) VALUES (?, 0, 'rechazada', ?, ?)",
+                                     (None if semana is None else str(semana.date()), f"reemplazo: {ruta.name}: {error}", time.strftime("%Y-%m-%d %H:%M:%S")))
+                    return dict(ok=False, mensaje=f"Reemplazo rechazado: {error}.", semana=None if semana is None else str(semana.date()), n_alertas=0)
+                anterior = str(date.fromisoformat(ultima) - timedelta(days=7))
+                with conn.transaccion():
+                    conn.execute("DELETE FROM observaciones_semanales WHERE semana = ?", (ultima,))
+                    conn.execute("DELETE FROM predicciones WHERE semana_base = ?", (ultima,))
+                    conn.execute("DELETE FROM kpis_control WHERE semana_base IN (?, ?)", (anterior, ultima))
+                    # con la semana borrada, la ultima guardada vuelve a ser la anterior y la ingesta normal aplica
+                    ok, msg, _ = ingestar_semana(conn, ruta)
+                    if not ok:
+                        raise RuntimeError(msg)
+                    _marcar_ultima_ingesta(conn, f"reemplazo: {ruta.name}")
+                    R = predecir_semana(conn, ultima)  # recalcula tambien el KPI de control de la semana anterior
+                n = int(R["es_alerta"].sum())
+                return dict(ok=True, mensaje=f"Semana {ultima} reemplazada y proyectada de nuevo: {n} municipios en alerta.", semana=ultima, n_alertas=n)
+            except Exception as e:  # noqa: BLE001  la transaccion ya se deshizo
+                return dict(ok=False, mensaje=f"No se pudo reemplazar la semana; la base quedó como estaba: {e}", semana=None if semana is None else str(semana.date()), n_alertas=0)
+            finally:
+                _CACHE.clear()  # la ultima semana no cambia de fecha pero si de datos
+                conn.close()
+    finally:
+        _limpiar(ruta)
 
 
 def predecir(semana) -> dict:
@@ -433,6 +509,22 @@ def info_modelo() -> dict:
     return {"version": m["version_modelos"], "fecha_entrenamiento": m["fecha_entrenamiento"]}
 
 
+def info_base() -> dict:
+    """Motor, registros por tabla, ultima semana cargada, ultima ingesta y version del modelo."""
+    c = _conn()
+    try:
+        registros = {t: int(c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]) for t in TABLAS}
+        semana = c.execute("SELECT MAX(semana) FROM observaciones_semanales").fetchone()[0]
+        ing = c.execute("SELECT fecha, estado, semana FROM ingestas ORDER BY id DESC LIMIT 1").fetchone()
+        return {"motor": "PostgreSQL" if c.motor == "postgres" else "SQLite",
+                "registros": registros,
+                "ultima_semana": semana,
+                "ultima_ingesta": None if ing is None else {"fecha": ing[0], "estado": ing[1], "semana": ing[2]},
+                "version_modelo": info_modelo()["version"]}
+    finally:
+        c.close()
+
+
 def salud() -> dict:
     """Comprobacion de conexion para la API."""
     c = _conn()
@@ -440,7 +532,8 @@ def salud() -> dict:
         c.execute("SELECT 1").fetchone()
     finally:
         c.close()
-    return {"base": "ok", "ruta_base": str(ruta_db()), "ultima_semana": ultima_semana(), "modelo": info_modelo()}
+    base = "PostgreSQL" if url_postgres() else str(ruta_db())  # la URL de PostgreSQL nunca se expone
+    return {"base": "ok", "ruta_base": base, "ultima_semana": ultima_semana(), "modelo": info_modelo()}
 
 
 if __name__ == "__main__":

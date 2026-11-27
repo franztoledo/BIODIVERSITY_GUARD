@@ -1,10 +1,14 @@
 """Prueba de backend/servicio.py con una copia temporal de la base (no toca backend/biodiversity_guard.db).
 
-Uso: python backend/probar_servicio.py        (crea la base de demostracion en un directorio temporal, unos 30 s)
+Uso: python backend/probar_servicio.py        (SQLite: base en un directorio temporal)
+     DATABASE_URL=postgresql://postgres@127.0.0.1:5432/bg_prueba python backend/probar_servicio.py   (solo PostgreSQL local; borra sus tablas)
+     BG_VOLCADO=archivo.pkl guarda los resultados para compararlos entre motores.
 """
 import io
 import os
+import pickle
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -17,8 +21,12 @@ import pandas as pd
 TMP = Path(tempfile.mkdtemp(prefix="bg_servicio_"))
 os.environ["BG_DB"] = str(TMP / "prueba.db")
 
+from backend import kpis as K  # noqa: E402
 from backend import servicio as S  # noqa: E402
-from backend.base_datos import DIR_SIMULADO  # noqa: E402
+from backend.base_datos import DIR_SIMULADO, preparar_postgres_de_prueba  # noqa: E402
+
+PG = preparar_postgres_de_prueba()
+VOLCADO = {}
 
 fallos = []
 
@@ -39,15 +47,56 @@ def mod(b, f):
     return d.to_csv(index=False).encode("utf-8")
 
 
+def volcar(etapa):
+    """Foto de los resultados del servicio y de las tablas (sin marcas de tiempo) para comparar motores."""
+    u_ = S.ultima_semana()
+    d = {"semanas": S.semanas_disponibles(), "predicciones": S.predicciones(u_), "tabla_alertas": S.tabla_alertas(u_),
+         "serie": S.serie_real_vs_predicho(), "serie_PA": S.serie_real_vs_predicho("PA"), "contexto": S.contexto(u_),
+         "kpis_control": S.kpis_control(), "estado_modelo": S.estado_modelo(), "resumen_kpis": S.resumen_kpis(u_),
+         "historial": S.historial_ingestas()[["semana", "modo", "n_alertas"]],
+         "tabla_kpis": S._q("SELECT * FROM kpis_control ORDER BY semana_base"),
+         "tabla_predicciones": S._q("SELECT * FROM predicciones ORDER BY semana_base, municipio_norm, uf").drop(columns="fecha_prediccion"),
+         "tabla_observaciones": S._q("SELECT * FROM observaciones_semanales WHERE semana >= '2025-12-01' ORDER BY semana, municipio_norm, uf").drop(columns="fecha_ingesta"),
+         "registros": S.info_base()["registros"]}
+    VOLCADO[etapa] = d
+
+
+def iguales(a, b):
+    """Mismas filas; los decimales admiten 1e-12 (el Random Forest suma en paralelo y varia en el ultimo bit)."""
+    try:
+        pd.testing.assert_frame_equal(a, b, check_exact=False, rtol=0, atol=1e-12)
+        return True
+    except AssertionError:
+        return False
+
+
+def comparar_control(momento):
+    """kpis_control guardado en la base contra kpis.kpis_control() sobre todas las semanas."""
+    pares = S._real_vs_pred_todo().dropna(subset=["real"])
+    esperado = K.kpis_control(pares[["semana_base", "real", "predicho"]]).reset_index(drop=True)
+    guardado = S._q("SELECT semana_base, mae_movil_4s, recall_alerta, falsas_alarmas, estado FROM kpis_control ORDER BY semana_base")
+    mismas = list(guardado.semana_base) == list(esperado.semana_base)
+    estados = mismas and list(guardado.estado) == list(esperado.estado)
+    dif = 0.0
+    if mismas:
+        for col in ["mae_movil_4s", "recall_alerta", "falsas_alarmas"]:
+            a, b = guardado[col].astype(float), esperado[col].astype(float)
+            if not (a.isna() == b.isna()).all():
+                dif = float("inf")
+            dif = max(dif, float((a - b).abs().max(skipna=True) or 0.0))
+    check(f"control guardado = kpis.kpis_control en todas las semanas ({momento})", mismas and estados and dif < 1e-9,
+          f"{len(guardado)} semanas, diferencia maxima {dif:.1e}, estados iguales {estados}")
+
+
 try:
     print("0. Arranque de la base")
     import time
     t0 = time.time()
     S._asegurar_base()
     t_arr = time.time() - t0
-    check("la base existe en BG_DB", Path(os.environ["BG_DB"]).exists())
+    check("la base existe (BG_DB en SQLite, tablas cargadas en PostgreSQL)", Path(os.environ["BG_DB"]).exists() if not PG else S.info_base()["registros"]["predicciones"] > 0)
     if S.SEMILLA.exists():
-        check("con semilla el arranque es rapido (copia)", t_arr < 10, f"{t_arr:.1f} s")
+        check("con semilla el arranque es rapido (copia o carga)", t_arr < (60 if PG else 10), f"{t_arr:.1f} s")
     else:
         print(f"  (sin semilla: se creo la base en {t_arr:.0f} s)")
     # errores claros de crear_base_demo
@@ -119,6 +168,13 @@ try:
     h0 = S.historial_ingestas()
     check("historial_ingestas: columnas", list(h0.columns) == ["momento", "semana", "modo", "n_alertas"] and len(h0) > 0, f"{len(h0)} filas")
 
+    comparar_control("semilla")
+    ib = S.info_base()
+    check("info_base: claves, motor y conteos", set(ib) == {"motor", "registros", "ultima_semana", "ultima_ingesta", "version_modelo"}
+          and ib["motor"] == ("PostgreSQL" if PG else "SQLite") and set(ib["registros"]) == {"municipios", "observaciones_semanales", "predicciones", "kpis_control", "modelos", "ingestas"}
+          and ib["ultima_semana"] == u and {"fecha", "estado", "semana"} == set(ib["ultima_ingesta"]), f"{ib['motor']} {ib['registros']}")
+    volcar("semilla")
+
     print("\n2. Ingesta por el servicio")
     sig = S._mas7(u)
     b = csv_semana(sig)
@@ -162,6 +218,51 @@ try:
     check("simular_siguiente_semana: toma la siguiente", r2["ok"] and r2["semana"] == sig2, r2["mensaje"])
     check("ultima_semana avanza", S.ultima_semana() == sig2)
     check("el KPI de control se recalcula con la nueva semana", len(S.kpis_control()) >= len(k))
+    comparar_control("tras ingestar y simular")
+    volcar("ingestas")
+
+    print("\n5. Persistencia: otro proceso ve lo ingestado")
+    r_ = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, r'%s'); from backend import servicio as S; i = S.info_base(); print(i['motor'], i['ultima_semana'])" % RAIZ],
+                        capture_output=True, text=True)
+    check("un proceso nuevo lee la ultima semana ingestada", r_.stdout.split()[-1:] == [sig2], r_.stdout.strip() or r_.stderr[-300:])
+
+    print("\n6. Reemplazar la ultima semana")
+    n_antes = S.info_base()["registros"]
+    original = csv_semana(sig2)
+    pred_antes = S.predicciones(sig2)
+    kpi_antes = S._q("SELECT * FROM kpis_control ORDER BY semana_base")
+    r_ = S.reemplazar_ultima_semana(csv_semana(sig), "otra.csv")
+    check("archivo de otra semana: rechazado con mensaje claro", not r_["ok"] and "solo se puede corregir la última semana" in r_["mensaje"], r_["mensaje"])
+    r_ = S.reemplazar_ultima_semana(mod(original, lambda d: d.assign(RH2M=150.0)), "humedad.csv")
+    check("archivo invalido: rechazado", not r_["ok"] and "humedad" in r_["mensaje"], r_["mensaje"])
+
+    def sin_cambios():
+        n = S.info_base()["registros"]
+        return all(n[t] == n_antes[t] for t in n if t != "ingestas") and iguales(S.predicciones(sig2), pred_antes) and S._q("SELECT * FROM kpis_control ORDER BY semana_base").equals(kpi_antes)
+
+    check("tras los rechazos la base no cambio", sin_cambios())
+    orig_pred = S.predecir_semana
+    S.predecir_semana = lambda *a, **k_: (_ for _ in ()).throw(RuntimeError("fallo simulado al predecir"))
+    try:
+        r_ = S.reemplazar_ultima_semana(original, "fallo.csv")
+        r2_ = S.ingestar_y_predecir(csv_semana(sig3), "fallo_ingesta.csv")
+    finally:
+        S.predecir_semana = orig_pred
+    check("si falla la prediccion al reemplazar o ingestar, se deshace todo", not r_["ok"] and not r2_["ok"] and sin_cambios() and S.ultima_semana() == sig2, r_["mensaje"])
+    corregido = mod(original, lambda d: d.assign(num_incendios=d.num_incendios + 1))
+    r_ = S.reemplazar_ultima_semana(corregido, "corregido.csv")
+    obs = S._q("SELECT SUM(num_incendios) AS s FROM observaciones_semanales WHERE semana = ?", (sig2,)).s.iloc[0]
+    esperado = int(pd.read_csv(io.BytesIO(corregido)).num_incendios.sum())
+    n_desp = S.info_base()["registros"]
+    check("reemplazo correcto: datos nuevos y mismos conteos", r_["ok"] and int(obs) == esperado and all(n_desp[t] == n_antes[t] for t in n_desp if t != "ingestas"), r_["mensaje"])
+    check("el reemplazo recalcula el KPI de control asociado", not S._q("SELECT * FROM kpis_control ORDER BY semana_base").equals(kpi_antes))
+    comparar_control("tras reemplazar")
+    r_ = S.reemplazar_ultima_semana(original, f"semana_{sig2}.csv")
+    check("volver al archivo original deja las mismas predicciones y KPI", r_["ok"] and iguales(S.predicciones(sig2), pred_antes) and S._q("SELECT * FROM kpis_control ORDER BY semana_base").equals(kpi_antes))
+    volcar("reemplazo")
+    if os.environ.get("BG_VOLCADO"):
+        with open(os.environ["BG_VOLCADO"], "wb") as f_:
+            pickle.dump(VOLCADO, f_)
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
 
