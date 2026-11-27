@@ -419,3 +419,116 @@ def simular_siguiente_semana() -> dict:
 def historial_ingestas() -> pd.DataFrame:
     """EXTRA al contrato: historial de ingestas de esta ejecución."""
     return pd.DataFrame(_FILAS_HIST, columns=["momento", "semana", "modo", "n_alertas"])
+
+
+# ------------------------------------------------- capa de decisión (contrato 4.3 de la entrega final)
+# Datos de EJEMPLO fijos, tomados de la semana 2026-08-31 de la base de demostración. No cambian con la semana pedida.
+F_ESTRATEGIAS = RAIZ / "docs" / "estrategias.json"
+SEMANA_EJEMPLO = "2026-08-31"
+
+
+def estrategias() -> list[dict]:
+    d = json.loads(F_ESTRATEGIAS.read_text(encoding="utf-8"))
+    return [{**e, "aviso": d["aviso"]} for e in d["estrategias"]]
+
+
+def resumen_ejecutivo(semana=None) -> dict:
+    return {
+        "semana": SEMANA_EJEMPLO,
+        "titular": "56 municipios necesitan atención esta semana; 47 son urgentes",
+        "estado_general": "ambar",
+        "frase_estado": "Atención: lo marca la deforestación reciente.",
+        "n_alertas": 56,
+        "n_urgentes": 47,
+        "n_atencion": 9,
+        "capacidad": 70,
+        "focos_7d_total": 2737,
+        "focos_30d_total": 10882,
+        "cambio_vs_semana_anterior": {"semana_anterior": "2026-08-24", "n_alertas": 3, "n_urgentes": 6, "focos_7d_total": -723,
+                                      "texto": "Respecto a la semana anterior: 3 municipios en alerta más y 723 focos esperados menos."},
+        "deforestacion": {"valor": 85829.1, "estado": "ambar",
+                          "texto": "Deforestación reciente: 85,829 ha en la semana. Estado: atención."},
+        "mensaje_capacidad": "56 municipios en alerta: dentro de la capacidad de atención de 70. Sobre 70 hay que priorizar y sobre 150 se supera el escenario más amplio.",
+    }
+
+
+# prioridad, municipio, uf, estado, nivel, focos_7d, clase_riesgo, prob_critico, por_que
+_TOP = [
+    (1, "Altamira", "PA", 176.7, "Moderado", 0.053, "Tuvo 101 focos esta semana y acumuló 679 focos en las 4 semanas anteriores."),
+    (2, "Apui", "AM", 167.6, "Moderado", 0.012, "Tuvo 115 focos esta semana y acumuló 706 focos en las 4 semanas anteriores."),
+    (3, "Novo Aripuana", "AM", 166.4, "Moderado", 0.017, "Tuvo 232 focos esta semana y acumuló 262 focos en las 4 semanas anteriores."),
+    (4, "Sao Felix do Xingu", "PA", 165.8, "Alto", 0.077, "Tuvo 126 focos esta semana y acumuló 383 focos en las 4 semanas anteriores."),
+    (5, "Jacareacanga", "PA", 141.6, "Moderado", 0.034, "Tuvo 108 focos esta semana y acumuló 352 focos en las 4 semanas anteriores."),
+    (6, "Itaituba", "PA", 109.3, "Moderado", 0.018, "Tuvo 92 focos esta semana y acumuló 491 focos en las 4 semanas anteriores."),
+    (7, "Colniza", "MT", 78.6, "Moderado", 0.018, "Tuvo 31 focos esta semana y acumuló 501 focos en las 4 semanas anteriores."),
+    (8, "Novo Progresso", "PA", 69.1, "Moderado", 0.050, "Tuvo 53 focos esta semana y acumuló 310 focos en las 4 semanas anteriores."),
+    (9, "Labrea", "AM", 58.9, "Bajo", 0.030, "Tuvo 68 focos esta semana y acumuló 153 focos en las 4 semanas anteriores."),
+    (10, "Autazes", "AM", 55.2, "Alto", 0.094, "Tuvo 92 focos esta semana y acumuló 81 focos en las 4 semanas anteriores."),
+]
+
+
+def top_prioridades(semana=None, n=10) -> pd.DataFrame:
+    accion = {e["nivel"]: e["accion_inmediata"] for e in estrategias()}
+    filas = [dict(prioridad=p, municipio=m, uf=uf, estado="rojo", nivel="Urgente", focos_7d=f, clase_riesgo=c,
+                  prob_critico=pc, accion=accion["Urgente"], por_que=q) for p, m, uf, f, c, pc, q in _TOP[:n]]
+    return pd.DataFrame(filas, columns=["prioridad", "municipio", "uf", "estado", "nivel", "focos_7d", "clase_riesgo",
+                                        "prob_critico", "accion", "por_que"])
+
+
+# uf, nombre, urgente, atencion, normal, sin_focos, n_alertas
+_PLAN = [("PA", "Pará", 17, 19, 52, 56, 21), ("AM", "Amazonas", 18, 14, 11, 19, 19), ("AC", "Acre", 5, 6, 7, 4, 5),
+         ("RO", "Rondônia", 3, 4, 11, 34, 4), ("MT", "Mato Grosso", 3, 6, 17, 64, 6), ("AP", "Amapá", 1, 1, 4, 10, 1),
+         ("MA", "Maranhão", 0, 7, 25, 75, 0), ("RR", "Roraima", 0, 4, 7, 4, 0), ("TO", "Tocantins", 0, 0, 2, 33, 0)]
+
+
+def plan_por_estado(semana=None) -> pd.DataFrame:
+    est = {e["nivel"]: e for e in estrategias()}
+    filas = []
+    for uf, nombre, u, a, no, sf, al in _PLAN:
+        nivel, color = ("Urgente", "rojo") if u else ("Atención", "ambar") if a else ("Normal", "verde")
+        filas.append(dict(uf=uf, estado_nombre=nombre, urgente=u, atencion=a, normal=no, sin_focos=sf, sin_dato=0,
+                          n_alertas=al, estado=color, accion_principal=est[nivel]["accion_inmediata"],
+                          avisar_a=est[nivel]["quien_la_hace"]))
+    return pd.DataFrame(filas)
+
+
+def confianza_modelo(semana=None) -> dict:
+    fich = {f["id"]: f for f in json.loads(F_FICHAS.read_text(encoding="utf-8"))}
+    d = {
+        "semana": SEMANA_EJEMPLO,
+        "semana_evaluada": "2026-08-24",
+        "estado": "verde",
+        "titulo": "Modelo al día",
+        "mensaje": "Los tres indicadores están dentro de lo aceptado.",
+        "indicadores": [
+            {"id": "control_mae_movil", "nombre": "Error del modelo (focos de diferencia en promedio)", "valor": 3.548,
+             "unidad": "focos por municipio", "umbral": 6.752, "estado": "verde",
+             "texto": "Se equivoca en 3.5 focos por municipio en promedio. Error máximo aceptado: 6.8 focos."},
+            {"id": "control_recall_alerta", "nombre": "Alertas acertadas", "valor": 57.143, "unidad": "%", "umbral": 32.6,
+             "estado": "verde", "texto": "De cada 10 municipios con fuego muy alto, avisó 5.7. Mínimo aceptado: 3.3."},
+            {"id": "control_falsas_alarmas", "nombre": "Avisos que no se confirmaron", "valor": 1.153, "unidad": "%", "umbral": 5.15,
+             "estado": "verde", "texto": "Avisó sin confirmarse en 1.2 % de los municipios sin fuego muy alto. Máximo aceptado: 5.15 %."},
+        ],
+        "nota": "Los indicadores se miden con semanas que ya tienen dato real.",
+    }
+    for i in d["indicadores"]:
+        f = fich[i["id"]]
+        i.update(nombre_tecnico=f["nombre"], ayuda=f["que_mide"], accion=f["accion_sugerida"])
+    return d
+
+
+def resumen_post_ingesta(semana=None) -> dict:
+    r = resumen_ejecutivo(semana)
+    return {"semana": r["semana"], "n_alertas": r["n_alertas"], "n_urgentes": r["n_urgentes"], "titular": r["titular"],
+            "cambio_estado_modelo": None}
+
+
+def info_base() -> dict:
+    return {
+        "motor": "SQLite (ejemplo)",
+        "registros": {"municipios": 543, "observaciones_semanales": 132492, "predicciones": 19548, "kpis_control": 35,
+                      "modelos": 3, "ingestas": 36},
+        "ultima_semana": SEMANA_EJEMPLO,
+        "ultima_ingesta": {"fecha": "2026-11-12 12:50:15", "estado": "aceptada", "semana": SEMANA_EJEMPLO},
+        "version_modelo": _META["version_modelos"],
+    }

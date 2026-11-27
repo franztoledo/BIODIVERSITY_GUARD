@@ -1,0 +1,68 @@
+{
+  "aviso": "Estas son recomendaciones del equipo, basadas en las fichas de los indicadores. No son una norma oficial: cada autoridad decide qué hacer.",
+  "estrategias": [
+    {
+      "id": "urgente",
+      "nivel": "Urgente",
+      "situacion": "Municipio en nivel Urgente o con riesgo de fuego crítico",
+      "accion_inmediata": "Avisar a la brigada local y confirmar en terreno.",
+      "accion_semana": "Reforzar la vigilancia y preparar apoyo de brigadas de otros estados.",
+      "quien_la_hace": "Brigada local y Defensa Civil del municipio.",
+      "limite_del_dato": "El aviso es semanal: no dice el día ni el lugar exacto del fuego."
+    },
+    {
+      "id": "atencion",
+      "nivel": "Atención",
+      "situacion": "Municipio en nivel Atención o con riesgo de fuego alto",
+      "accion_inmediata": "Revisar los focos todos los días.",
+      "accion_semana": "Revisar las lluvias y los focos de la semana anterior.",
+      "quien_la_hace": "Equipo de medio ambiente del municipio.",
+      "limite_del_dato": "Es un pronóstico: puede haber avisos que no se confirmen."
+    },
+    {
+      "id": "normal",
+      "nivel": "Normal",
+      "situacion": "Municipio con focos dentro de lo habitual",
+      "accion_inmediata": "Seguir la rutina semanal.",
+      "accion_semana": "Sin cambios.",
+      "quien_la_hace": "Equipo de medio ambiente del municipio.",
+      "limite_del_dato": "La situación puede cambiar de una semana a otra."
+    },
+    {
+      "id": "sin_focos",
+      "nivel": "Sin focos",
+      "situacion": "Municipio sin focos de calor en la semana",
+      "accion_inmediata": "Ninguna.",
+      "accion_semana": "Ninguna.",
+      "quien_la_hace": "Nadie en especial.",
+      "limite_del_dato": "Las nubes pueden ocultar focos al satélite."
+    },
+    {
+      "id": "sobre_capacidad",
+      "nivel": "Capacidad",
+      "situacion": "Más municipios en alerta que la capacidad de atención",
+      "accion_inmediata": "Atender por orden de prioridad.",
+      "accion_semana": "Pedir apoyo a otros estados.",
+      "quien_la_hace": "Coordinación estatal de Defensa Civil.",
+      "limite_del_dato": "La capacidad de atención es un supuesto del equipo, no un dato oficial."
+    },
+    {
+      "id": "deforestacion",
+      "nivel": "Deforestación",
+      "situacion": "Deforestación reciente en atención o urgente",
+      "accion_inmediata": "Cruzar con los focos del mismo municipio.",
+      "accion_semana": "Informar a la autoridad ambiental.",
+      "quien_la_hace": "Autoridad ambiental del estado.",
+      "limite_del_dato": "El satélite informa lo ya ocurrido, con retraso; no pronostica la deforestación."
+    },
+    {
+      "id": "calidad_aire",
+      "nivel": "Calidad del aire",
+      "situacion": "Aire con partículas finas en atención o urgente",
+      "accion_inmediata": "Avisar a salud pública.",
+      "accion_semana": "Recomendar evitar el esfuerzo físico al aire libre.",
+      "quien_la_hace": "Secretaría de salud.",
+      "limite_del_dato": "Es un cálculo atmosférico, no una estación de medición en el lugar."
+    }
+  ]
+}

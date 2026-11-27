@@ -100,3 +100,36 @@ def kpis(semana: str | None = None):
 @app.get("/kpis/control", summary="KPI de control del modelo y estado")
 def kpis_control():
     return {"estado": _limpio(S.estado_modelo()), "serie": _df(S.kpis_control())}
+
+
+# ---------------------------------------------------------------- capa de decisión
+@app.get("/resumen", summary="Resumen ejecutivo de una semana en lenguaje simple")
+def resumen(semana: str | None = Query(None, description="Lunes AAAA-MM-DD; por defecto la última")):
+    return _limpio(S.resumen_ejecutivo(_semana(semana)))
+
+
+@app.get("/prioridades", summary="Municipios por orden de atención, con acción y motivo")
+def prioridades(semana: str | None = None, n: int = Query(10, ge=1, le=1000)):
+    s = _semana(semana)
+    return {"semana": s, "prioridades": _df(S.top_prioridades(s, n))}
+
+
+@app.get("/plan-estados", summary="Plan de acción por estado")
+def plan_estados(semana: str | None = None):
+    s = _semana(semana)
+    return {"semana": s, "estados": _df(S.plan_por_estado(s))}
+
+
+@app.get("/estrategias", summary="Matriz de estrategias recomendadas por el equipo")
+def estrategias():
+    return {"estrategias": _limpio(S.estrategias())}
+
+
+@app.get("/confianza", summary="Confianza del modelo en palabras, con semáforo")
+def confianza(semana: str | None = None):
+    return _limpio(S.confianza_modelo(_semana(semana)))
+
+
+@app.get("/base", summary="Motor y contenido de la base de datos")
+def base():
+    return _limpio(S.info_base())
