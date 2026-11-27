@@ -1,13 +1,21 @@
-"""Base de datos comun (SQLite) de BIODIVERSITY-GUARD-Predict: esquema, ingesta semanal, prediccion y KPI de control.
+"""Base de datos comun de BIODIVERSITY-GUARD-Predict: conexion, esquema, ingesta semanal, prediccion y KPI de control.
+
+Motor: PostgreSQL si existe la variable de entorno DATABASE_URL (por ejemplo Neon, con sslmode=require); si no, SQLite local.
+Todo el acceso pasa por conectar(), que devuelve un objeto Conexion con la misma interfaz en los dos motores.
 
 Flujo: el modulo de IA envia un CSV por semana -> ingestar_semana (validacion minima) -> predecir_semana (pipeline + modelos)
 -> kpis_control (MAE movil de 4 semanas, recall de alerta, falsas alarmas y estado).
 """
 import json
+import os
 import sqlite3
 import sys
+import threading
+import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 import numpy as np
 import pandas as pd
@@ -16,6 +24,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 if str(RAIZ) not in sys.path:
     sys.path.insert(0, str(RAIZ))
 
+from backend import kpis as K  # noqa: E402
 from ia_models.pipeline import CLAVE, COLUMNAS_CRUDAS, SEMANAS_HISTORIAL, cargar_modelos, cargar_parametros, predecir, transformar_semana  # noqa: E402
 
 RUTA_DB = Path(__file__).resolve().parent / "biodiversity_guard.db"
@@ -35,37 +44,212 @@ RANGOS = {"RH2M": (0, 100), "WS2M": (0, 100), "T2M": (-60, 60), "T2M_MAX": (-60,
 NO_NEGATIVAS = ["num_incendios", "frp_total", "precip_nasa_sem", "precip_acum_30d", "precip_acum_120d", "dias_sin_lluvia_nasa", "deter_num_alertas", "deter_area_ha"]
 
 
-def _tipo(c):
-    return "TEXT" if c in TEXTO else ("INTEGER" if c in ENTERO else "REAL")
+TABLAS = ["municipios", "observaciones_semanales", "predicciones", "kpis_control", "modelos", "ingestas"]
 
 
-def esquema():
-    cols = ",\n    ".join(f"{c} {_tipo(c)}" for c in COLUMNAS_PANEL)
-    return f"""
-CREATE TABLE IF NOT EXISTS municipios (municipio_norm TEXT NOT NULL, uf TEXT NOT NULL, lat REAL, lon REAL, PRIMARY KEY (municipio_norm, uf));
-CREATE TABLE IF NOT EXISTS observaciones_semanales (
-    {cols},
-    fecha_ingesta TEXT NOT NULL,
-    PRIMARY KEY (semana, municipio_norm, uf));
-CREATE TABLE IF NOT EXISTS predicciones (
-    semana_base TEXT NOT NULL, municipio_norm TEXT NOT NULL, uf TEXT NOT NULL, focos_7d REAL, focos_30d REAL,
-    prob_bajo REAL, prob_moderado REAL, prob_alto REAL, prob_critico REAL, clase_riesgo TEXT, es_alerta INTEGER,
-    modelo_version TEXT, fecha_prediccion TEXT, PRIMARY KEY (semana_base, municipio_norm, uf));
-CREATE TABLE IF NOT EXISTS kpis_control (semana_base TEXT PRIMARY KEY, mae_movil_4s REAL, recall_alerta REAL, falsas_alarmas REAL, estado TEXT);
-CREATE TABLE IF NOT EXISTS modelos (version TEXT NOT NULL, tarea TEXT NOT NULL, algoritmo TEXT, parametros TEXT, metricas TEXT, fecha TEXT, PRIMARY KEY (version, tarea));
-CREATE TABLE IF NOT EXISTS ingestas (id INTEGER PRIMARY KEY AUTOINCREMENT, semana TEXT, filas INTEGER, estado TEXT, mensaje TEXT, fecha TEXT);
-"""
+def col_sql(nombre):
+    """Nombre de columna para SQL. Entre comillas si tiene mayusculas (T2M...): PostgreSQL las pasaria a minusculas."""
+    return nombre if nombre == nombre.lower() else f'"{nombre}"'
 
 
-def conectar(ruta=None):
-    conn = sqlite3.connect(str(ruta or RUTA_DB))
-    conn.row_factory = None
-    return conn
+def esquema(motor="sqlite"):
+    """Sentencias CREATE TABLE de las 6 tablas. Mismas tablas y columnas en los dos motores; cambian solo los tipos."""
+    pg = motor == "postgres"
+    texto = 'TEXT COLLATE "C"' if pg else "TEXT"   # "C": mismo orden de texto que SQLite
+    real = "DOUBLE PRECISION" if pg else "REAL"     # REAL de PostgreSQL es de 4 bytes y perderia precision
+    ident = "BIGSERIAL PRIMARY KEY" if pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
+
+    def tipo(c):
+        return texto if c in TEXTO else ("INTEGER" if c in ENTERO else real)
+
+    cols = ",\n    ".join(f"{col_sql(c)} {tipo(c)}" for c in COLUMNAS_PANEL)
+    return [
+        f"CREATE TABLE IF NOT EXISTS municipios (municipio_norm {texto} NOT NULL, uf {texto} NOT NULL, lat {real}, lon {real}, PRIMARY KEY (municipio_norm, uf))",
+        f"CREATE TABLE IF NOT EXISTS observaciones_semanales (\n    {cols},\n    fecha_ingesta {texto} NOT NULL,\n    PRIMARY KEY (semana, municipio_norm, uf))",
+        f"""CREATE TABLE IF NOT EXISTS predicciones (
+    semana_base {texto} NOT NULL, municipio_norm {texto} NOT NULL, uf {texto} NOT NULL, focos_7d {real}, focos_30d {real},
+    prob_bajo {real}, prob_moderado {real}, prob_alto {real}, prob_critico {real}, clase_riesgo {texto}, es_alerta INTEGER,
+    modelo_version {texto}, fecha_prediccion {texto}, PRIMARY KEY (semana_base, municipio_norm, uf))""",
+        f"CREATE TABLE IF NOT EXISTS kpis_control (semana_base {texto} PRIMARY KEY, mae_movil_4s {real}, recall_alerta {real}, falsas_alarmas {real}, estado {texto})",
+        f"CREATE TABLE IF NOT EXISTS modelos (version {texto} NOT NULL, tarea {texto} NOT NULL, algoritmo {texto}, parametros {texto}, metricas {texto}, fecha {texto}, PRIMARY KEY (version, tarea))",
+        f"CREATE TABLE IF NOT EXISTS ingestas (id {ident}, semana {texto}, filas INTEGER, estado {texto}, mensaje {texto}, fecha {texto})",
+    ]
+
+
+# ---------------------------------------------------------------- conexion
+ErrorBase: tuple = (sqlite3.Error,)   # al abrir PostgreSQL se agrega psycopg.Error
+_LIBRES: dict = {}                    # url -> [(conexion psycopg libre, momento en que se devolvio)]
+_CANDADO_LIBRES = threading.Lock()
+MAX_LIBRES = 3
+
+
+def url_postgres():
+    """DATABASE_URL si apunta a PostgreSQL; None si hay que usar SQLite."""
+    u = (os.environ.get("DATABASE_URL") or "").strip()
+    return u if u.startswith(("postgresql://", "postgres://")) else None
+
+
+def es_postgres_local(url):
+    return (urlparse(url).hostname or "localhost") in ("localhost", "127.0.0.1", "::1")
+
+
+def _con_ssl(url):
+    if es_postgres_local(url) or "sslmode=" in url:
+        return url
+    return url + ("&" if "?" in url else "?") + "sslmode=require"
+
+
+def mas7_sql(columna):
+    """Expresion SQL 'fecha + 7 dias' (texto AAAA-MM-DD) segun el motor de la base de la aplicacion."""
+    if url_postgres():
+        return f"to_char({columna}::date + 7, 'YYYY-MM-DD')"
+    return f"date({columna}, '+7 days')"
+
+
+def _abrir_postgres(url):
+    global ErrorBase
+    import psycopg   # importacion tardia: sin DATABASE_URL no se carga
+    ErrorBase = (sqlite3.Error, psycopg.Error)
+    with _CANDADO_LIBRES:
+        libres = _LIBRES.get(url, [])
+        while libres:
+            cruda, desde = libres.pop()
+            if cruda.closed:
+                continue
+            if time.time() - desde > 30:   # Neon suspende las conexiones inactivas: comprobar antes de reusar
+                try:
+                    cruda.execute("SELECT 1")
+                    cruda.rollback()
+                except psycopg.Error:
+                    cruda.close()
+                    continue
+            return cruda
+    # prepare_threshold=None: compatible con el pooler de Neon (modo transaccion)
+    return psycopg.connect(_con_ssl(url), connect_timeout=20, prepare_threshold=None)
+
+
+class Conexion:
+    """Misma interfaz para SQLite y PostgreSQL. Los parametros se escriben con '?' en los dos."""
+
+    def __init__(self, cruda, motor, url=None):
+        self.cruda, self.motor, self.url = cruda, motor, url
+        self._nivel = 0   # transacciones anidadas: solo confirma la de afuera
+
+    def _sql(self, sql):
+        return sql.replace("%", "%%").replace("?", "%s") if self.motor == "postgres" else sql
+
+    def execute(self, sql, params=()):
+        if self.motor == "postgres":
+            return self.cruda.execute(self._sql(sql), tuple(params))
+        return self.cruda.execute(sql, tuple(params))
+
+    def executemany(self, sql, filas):
+        filas = [tuple(None if isinstance(v, float) and v != v else v for v in f) for f in filas]  # NaN se guarda como NULL
+        cur = self.cruda.cursor()
+        cur.executemany(self._sql(sql), filas)
+        return cur
+
+    def leer(self, sql, params=(), parse_dates=None):
+        """Consulta a DataFrame (el mismo armado en los dos motores)."""
+        cur = self.execute(sql, params)
+        df = pd.DataFrame.from_records(cur.fetchall(), columns=[d[0] for d in cur.description], coerce_float=True)
+        for c in parse_dates or []:
+            df[c] = pd.to_datetime(df[c])
+        return df
+
+    def commit(self):
+        if self._nivel == 0:
+            self.cruda.commit()
+
+    def rollback(self):
+        self.cruda.rollback()
+
+    @contextmanager
+    def transaccion(self):
+        """Todo o nada: dentro del bloque los commit() no confirman; si hay una excepcion se deshace todo."""
+        self._nivel += 1
+        try:
+            yield self
+        except BaseException:
+            self._nivel -= 1
+            if self._nivel == 0:
+                self.cruda.rollback()
+            raise
+        else:
+            self._nivel -= 1
+            if self._nivel == 0:
+                self.cruda.commit()
+
+    def __enter__(self):
+        self._bloques = getattr(self, "_bloques", [])
+        t = self.transaccion()
+        t.__enter__()
+        self._bloques.append(t)
+        return self
+
+    def __exit__(self, tipo, valor, traza):
+        return self._bloques.pop().__exit__(tipo, valor, traza)
+
+    def close(self):
+        if self.cruda is None:
+            return
+        cruda, self.cruda = self.cruda, None
+        if self.motor != "postgres":
+            cruda.close()
+            return
+        try:
+            cruda.rollback()
+        except ErrorBase:
+            cruda.close()
+        with _CANDADO_LIBRES:
+            libres = _LIBRES.setdefault(self.url, [])
+            if not cruda.closed and len(libres) < MAX_LIBRES:
+                libres.append((cruda, time.time()))
+                return
+        cruda.close()
+
+
+def preparar_postgres_de_prueba():
+    """Para las pruebas: si hay DATABASE_URL, exige que sea un servidor local y borra las tablas. Devuelve la URL o None (SQLite)."""
+    url = url_postgres()
+    if not url:
+        print("Motor de la prueba: SQLite")
+        return None
+    if not es_postgres_local(url):
+        raise SystemExit("Las pruebas borran las tablas: DATABASE_URL debe apuntar a un PostgreSQL local, no a la base en la nube.")
+    c = conectar(url)
+    try:
+        borrar_tablas(c)
+    finally:
+        c.close()
+    print("Motor de la prueba: PostgreSQL local")
+    return url
+
+
+def conectar(destino=None):
+    """destino: ruta de un archivo SQLite, una URL postgresql://, o None (DATABASE_URL si existe; si no, RUTA_DB)."""
+    destino = destino or url_postgres() or RUTA_DB
+    if str(destino).startswith(("postgresql://", "postgres://")):
+        return Conexion(_abrir_postgres(str(destino)), "postgres", str(destino))
+    return Conexion(sqlite3.connect(str(destino)), "sqlite")
 
 
 def crear_tablas(conn):
-    conn.executescript(esquema())
-    conn.commit()
+    with conn.transaccion():
+        for sentencia in esquema(conn.motor):
+            conn.execute(sentencia)
+
+
+def borrar_tablas(conn):
+    """Borra las 6 tablas. En un PostgreSQL que no es local exige BG_PERMITIR_BORRAR=1 si ya tiene datos."""
+    if conn.motor == "postgres" and not es_postgres_local(conn.url) and os.environ.get("BG_PERMITIR_BORRAR") != "1":
+        hay = conn.execute("SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'observaciones_semanales'").fetchone()[0]
+        if hay and conn.execute("SELECT COUNT(*) FROM observaciones_semanales").fetchone()[0]:
+            conn.rollback()
+            raise RuntimeError("La base PostgreSQL remota ya tiene datos y no se borra. Si de verdad quiere recrearla, defina BG_PERMITIR_BORRAR=1.")
+    with conn.transaccion():
+        for tabla in TABLAS:
+            conn.execute(f"DROP TABLE IF EXISTS {tabla}")
 
 
 def _ahora():
@@ -78,14 +262,16 @@ def _guardar_observaciones(conn, df):
     df["fecha_ingesta"] = _ahora()
     columnas = list(df.columns)
     filas = [tuple(None if (isinstance(v, float) and np.isnan(v)) else (v.item() if hasattr(v, "item") else v) for v in fila) for fila in df.itertuples(index=False, name=None)]
-    conn.executemany(f"INSERT INTO observaciones_semanales ({', '.join(columnas)}) VALUES ({', '.join('?' * len(columnas))})", filas)
+    conn.executemany(f"INSERT INTO observaciones_semanales ({', '.join(map(col_sql, columnas))}) VALUES ({', '.join('?' * len(columnas))})", filas)
 
 
 def cargar_municipios_y_historial(conn, hasta="2025-12-29", ruta_crudo=RUTA_CRUDO):
     """Carga municipios y el historial crudo hasta la semana `hasta` (inclusive)."""
     crudo = pd.read_csv(ruta_crudo, parse_dates=["semana"])
     muni = crudo.sort_values("semana").groupby(CLAVE, as_index=False)[["lat", "lon"]].first()
-    conn.executemany("INSERT OR REPLACE INTO municipios (municipio_norm, uf, lat, lon) VALUES (?, ?, ?, ?)", muni[["municipio_norm", "uf", "lat", "lon"]].itertuples(index=False, name=None))
+    conn.executemany("INSERT INTO municipios (municipio_norm, uf, lat, lon) VALUES (?, ?, ?, ?) "
+                     "ON CONFLICT (municipio_norm, uf) DO UPDATE SET lat = excluded.lat, lon = excluded.lon",
+                     list(muni[["municipio_norm", "uf", "lat", "lon"]].itertuples(index=False, name=None)))
     hist = crudo[crudo["semana"] <= pd.Timestamp(hasta)]
     _guardar_observaciones(conn, hist)
     conn.execute("INSERT INTO ingestas (semana, filas, estado, mensaje, fecha) VALUES (?, ?, ?, ?, ?)", (str(hasta), len(hist), "carga_inicial", f"historial 2022 a {hasta}", _ahora()))
@@ -95,7 +281,9 @@ def cargar_municipios_y_historial(conn, hasta="2025-12-29", ruta_crudo=RUTA_CRUD
 
 def cargar_tabla_modelos(conn, meta):
     for tarea, info in meta["modelos"].items():
-        conn.execute("INSERT OR REPLACE INTO modelos (version, tarea, algoritmo, parametros, metricas, fecha) VALUES (?, ?, ?, ?, ?, ?)",
+        conn.execute("INSERT INTO modelos (version, tarea, algoritmo, parametros, metricas, fecha) VALUES (?, ?, ?, ?, ?, ?) "
+                     "ON CONFLICT (version, tarea) DO UPDATE SET algoritmo = excluded.algoritmo, parametros = excluded.parametros, "
+                     "metricas = excluded.metricas, fecha = excluded.fecha",
                      (meta["version_modelos"], tarea, info["algoritmo"] + (f" ({info['tratamiento_desbalance']})" if info.get("tratamiento_desbalance") else ""),
                       json.dumps(info["parametros"], ensure_ascii=False), json.dumps(info["metricas"], ensure_ascii=False), meta["fecha_entrenamiento"]))
     conn.commit()
@@ -111,8 +299,10 @@ def _registrar(conn, semana, filas, estado, mensaje):
     conn.commit()
 
 
-def validar_archivo(conn, ruta_csv):
-    """Validacion minima. Devuelve (DataFrame o None, semana o None, mensaje de error o None)."""
+def validar_archivo(conn, ruta_csv, semana_esperada=None):
+    """Validacion minima. Devuelve (DataFrame o None, semana o None, mensaje de error o None).
+
+    semana_esperada: si se da (correccion de la ultima semana), el archivo debe ser exactamente de esa semana en lugar de la siguiente."""
     try:
         df = pd.read_csv(ruta_csv)
     except Exception as e:  # archivo ilegible
@@ -152,12 +342,17 @@ def validar_archivo(conn, ruta_csv):
     # claves duplicadas y municipios conocidos
     if df.duplicated(CLAVE).any():
         return None, None, "claves (municipio_norm, uf) duplicadas en el archivo"
-    conocidos = pd.read_sql_query("SELECT municipio_norm, uf FROM municipios", conn)
+    conocidos = conn.leer("SELECT municipio_norm, uf FROM municipios")
     union = df[CLAVE].merge(conocidos.assign(_ok=1), on=CLAVE, how="left")
     if union["_ok"].isna().any():
         return None, None, f"municipios desconocidos: {union.loc[union['_ok'].isna(), 'municipio_norm'].head(5).tolist()}"
     if len(df) != len(conocidos):
         return None, None, f"faltan municipios: {len(df)} filas de {len(conocidos)}"
+    if semana_esperada is not None:
+        esperada = pd.Timestamp(semana_esperada)
+        if semana != esperada:
+            return None, semana, f"solo se puede corregir la última semana cargada ({esperada.date()}); el archivo es de la semana {semana.date()}"
+        return df, semana, None
     # semana siguiente a la ultima guardada
     ultima = ultima_semana(conn)
     if ultima is not None and semana != ultima + pd.Timedelta(weeks=1):
@@ -174,7 +369,7 @@ def ingestar_semana(conn, ruta_csv):
     try:
         with conn:
             _guardar_observaciones(conn, df)
-    except sqlite3.Error as e:
+    except ErrorBase as e:
         conn.rollback()
         _registrar(conn, str(semana.date()), 0, "rechazada", f"{Path(ruta_csv).name}: error de base de datos: {e}")
         return False, str(e), 0
@@ -194,7 +389,7 @@ def _modelos():
 def leer_historial(conn, semana):
     s = pd.Timestamp(semana)
     ini = (s - pd.Timedelta(weeks=SEMANAS_HISTORIAL)).strftime("%Y-%m-%d")
-    df = pd.read_sql_query("SELECT * FROM observaciones_semanales WHERE semana BETWEEN ? AND ?", conn, params=(ini, s.strftime("%Y-%m-%d")), parse_dates=["semana"])
+    df = conn.leer("SELECT * FROM observaciones_semanales WHERE semana BETWEEN ? AND ? ORDER BY semana, municipio_norm, uf", (ini, s.strftime("%Y-%m-%d")), parse_dates=["semana"])
     return df
 
 
@@ -215,52 +410,35 @@ def predecir_semana(conn, semana):
     return R
 
 
-def _error_semanal(conn, semana_base):
-    """Compara las predicciones de `semana_base` (focos a 7 dias) con los focos observados de la semana siguiente. None si no existe."""
-    s = pd.Timestamp(semana_base)
-    sig = (s + pd.Timedelta(weeks=1)).strftime("%Y-%m-%d")
-    p = pd.read_sql_query("SELECT municipio_norm, uf, focos_7d, es_alerta FROM predicciones WHERE semana_base = ?", conn, params=(s.strftime("%Y-%m-%d"),))
-    o = pd.read_sql_query("SELECT municipio_norm, uf, num_incendios FROM observaciones_semanales WHERE semana = ?", conn, params=(sig,))
-    if p.empty or o.empty:
-        return None
-    d = p.merge(o, on=CLAVE)
-    meta_alerta = _modelos()[0]["meta"]["alerta"]
-    mes = (s + pd.Timedelta(weeks=1)).month
-    umbral = meta_alerta["umbral_seca"] if 7 <= mes <= 11 else meta_alerta["umbral_humeda"]
-    real = d["num_incendios"] > umbral
-    pred = d["es_alerta"] == 1
-    tp, fn, fp, tn = (real & pred).sum(), (real & ~pred).sum(), (~real & pred).sum(), (~real & ~pred).sum()
-    return {"mae": float((d["focos_7d"] - d["num_incendios"]).abs().mean()), "recall": float(tp / (tp + fn)) if tp + fn else np.nan,
-            "falsas": float(fp / (fp + tn)) if fp + tn else np.nan}
+def _pares_predicho_real(conn, hasta, semanas):
+    """Predicciones a 7 dias y focos observados la semana siguiente, de las `semanas` semanas base que terminan en `hasta`."""
+    ini = (hasta - pd.Timedelta(weeks=semanas - 1)).strftime("%Y-%m-%d")
+    sig = "to_char(p.semana_base::date + 7, 'YYYY-MM-DD')" if conn.motor == "postgres" else "date(p.semana_base, '+7 days')"
+    return conn.leer(f"""SELECT p.semana_base, p.municipio_norm, p.uf, p.focos_7d AS predicho, o.num_incendios AS real
+                         FROM predicciones p
+                         JOIN observaciones_semanales o ON o.municipio_norm = p.municipio_norm AND o.uf = p.uf AND o.semana = {sig}
+                         WHERE p.semana_base BETWEEN ? AND ?
+                         ORDER BY p.semana_base, p.municipio_norm, p.uf""", (ini, hasta.strftime("%Y-%m-%d")))
 
 
 def calcular_kpis(conn, semana_base):
-    """KPI de control de `semana_base` (cuando ya existe la semana siguiente en la base) con los umbrales finales de `kpi_control`."""
+    """KPI de control de `semana_base` (cuando ya existe la semana siguiente) con las mismas ventanas, umbrales y regla de estado
+    que usa el dashboard: kpis.umbrales_control() y kpis.kpis_control(). Si la semana no tiene la ventana completa, no se guarda fila."""
     s = pd.Timestamp(semana_base)
-    actual = _error_semanal(conn, s)
-    if actual is None:
+    clave = s.strftime("%Y-%m-%d")
+    u = K.umbrales_control()
+    # la fila de `s` usa hasta ventana_recall_fa semanas y la regla de dos semanas seguidas mira ademas la anterior
+    d = _pares_predicho_real(conn, s, max(u["ventana_mae"], u["ventana_recall_fa"]) + 1)
+    if d.empty or clave not in set(d["semana_base"]):
         return None
-    u = _modelos()[0]["meta"]["kpi_control"]
-    maxi_mae, min_rec, max_fal = u["mae_movil_4_semanas_maximo"]["final"], u["recall_alerta_minimo"]["final"], u["tasa_falsas_alarmas_maximo"]["final"]
-    previas = [_error_semanal(conn, s - pd.Timedelta(weeks=k)) for k in range(4)]
-    mae_movil = float(np.mean([p["mae"] for p in previas])) if all(p is not None for p in previas) else np.nan
-
-    def incumple(e, mae_m):
-        return {"mae": bool(mae_m > maxi_mae) if not np.isnan(mae_m) else False, "recall": bool(e["recall"] < min_rec) if not np.isnan(e["recall"]) else False,
-                "falsas": bool(e["falsas"] > max_fal) if not np.isnan(e["falsas"]) else False}
-    ahora = incumple(actual, mae_movil)
-    # semana anterior (para la regla de dos semanas seguidas)
-    ant = conn.execute("SELECT mae_movil_4s, recall_alerta, falsas_alarmas FROM kpis_control WHERE semana_base = ?", ((s - pd.Timedelta(weeks=1)).strftime("%Y-%m-%d"),)).fetchone()
-    previo = incumple({"recall": np.nan if ant is None or ant[1] is None else ant[1], "falsas": np.nan if ant is None or ant[2] is None else ant[2]},
-                      np.nan if ant is None or ant[0] is None else ant[0])
-    if (ahora["mae"] and previo["mae"]) or (ahora["recall"] and previo["recall"]):
-        estado = "reentrenar recomendado"
-    elif any(ahora.values()):
-        estado = "vigilar"
-    else:
-        estado = "normal"
-    conn.execute("INSERT OR REPLACE INTO kpis_control (semana_base, mae_movil_4s, recall_alerta, falsas_alarmas, estado) VALUES (?, ?, ?, ?, ?)",
-                 (s.strftime("%Y-%m-%d"), None if np.isnan(mae_movil) else mae_movil, None if np.isnan(actual["recall"]) else actual["recall"],
-                  None if np.isnan(actual["falsas"]) else actual["falsas"], estado))
-    conn.commit()
-    return estado
+    t = K.kpis_control(d[["semana_base", "real", "predicho"]])
+    fila = t[t["semana_base"] == clave]
+    with conn.transaccion():
+        conn.execute("DELETE FROM kpis_control WHERE semana_base = ?", (clave,))
+        if fila.empty:
+            return None
+        f = fila.iloc[0]
+        valores = [None if pd.isna(f[c]) else float(f[c]) for c in ("mae_movil_4s", "recall_alerta", "falsas_alarmas")]
+        conn.execute("INSERT INTO kpis_control (semana_base, mae_movil_4s, recall_alerta, falsas_alarmas, estado) VALUES (?, ?, ?, ?, ?)",
+                     (clave, *valores, str(f["estado"])))
+    return str(f["estado"])

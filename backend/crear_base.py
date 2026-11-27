@@ -1,4 +1,5 @@
-"""Crea la base comun (backend/biodiversity_guard.db), carga municipios, historial y modelos, y genera la simulacion del modulo de IA.
+"""Crea la base comun (PostgreSQL si hay DATABASE_URL; si no, backend/biodiversity_guard.db), carga municipios, historial y modelos,
+y genera la simulacion del modulo de IA.
 
 Uso: python backend/crear_base.py [ruta_db]
 Las funciones ingestar_semana y predecir_semana viven en base_datos.py y se reexportan aqui.
@@ -12,8 +13,8 @@ sys.path.insert(0, str(RAIZ))
 
 import pandas as pd
 
-from backend.base_datos import (COLUMNAS_PANEL, DIR_SIMULADO, RUTA_CRUDO, RUTA_DB, cargar_municipios_y_historial, cargar_tabla_modelos, conectar,  # noqa: F401
-                                crear_tablas, ingestar_semana, predecir_semana)
+from backend.base_datos import (COLUMNAS_PANEL, DIR_SIMULADO, RUTA_CRUDO, RUTA_DB, borrar_tablas, cargar_municipios_y_historial, cargar_tabla_modelos,  # noqa: F401
+                                conectar, crear_tablas, ingestar_semana, predecir_semana, url_postgres)
 from ia_models.pipeline import cargar_metadata
 
 SEMANA_FIN_HISTORIAL = "2025-12-29"
@@ -45,12 +46,21 @@ def generar_simulacion(crudo, carpeta=DIR_SIMULADO):
 
 
 def crear_base(ruta_db=None, carpeta_simulada=DIR_SIMULADO):
-    """Crea la base desde cero (reemplaza el archivo si existe) y devuelve la conexion."""
-    ruta = Path(ruta_db or RUTA_DB)
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    if ruta.exists():
-        ruta.unlink()
-    conn = conectar(ruta)
+    """Crea la base desde cero y devuelve la conexion.
+
+    ruta_db: archivo SQLite o URL postgresql://. Sin ruta: DATABASE_URL si existe (borra y recrea las tablas; en un servidor remoto
+    con datos hace falta BG_PERMITIR_BORRAR=1) o backend/biodiversity_guard.db."""
+    destino = str(ruta_db or url_postgres() or RUTA_DB)
+    if destino.startswith(("postgresql://", "postgres://")):
+        conn = conectar(destino)
+        borrar_tablas(conn)
+        ruta = "PostgreSQL"
+    else:
+        ruta = Path(destino)
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        if ruta.exists():
+            ruta.unlink()
+        conn = conectar(ruta)
     crear_tablas(conn)
     crudo, n_muni, n_hist = cargar_municipios_y_historial(conn, SEMANA_FIN_HISTORIAL)
     cargar_tabla_modelos(conn, cargar_metadata())
