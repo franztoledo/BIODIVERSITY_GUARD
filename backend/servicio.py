@@ -443,6 +443,14 @@ def salud() -> dict:
     return {"base": "ok", "ruta_base": str(ruta_db()), "ultima_semana": ultima_semana(), "modelo": info_modelo()}
 
 
+# ---------------------------------------------------------------- capa de decisión (contrato de la entrega final)
+from backend.decision import (confianza_modelo, estrategias, plan_por_estado, resumen_ejecutivo,  # noqa: E402,F401
+                              resumen_post_ingesta, top_prioridades)
+
+if "info_base" not in globals():  # si el servicio ya define info_base (capa de base de datos), esa manda
+    from backend.decision import info_base  # noqa: E402,F401
+
+
 if __name__ == "__main__":
     if "--crear-semilla" in sys.argv:
         print(crear_semilla())
