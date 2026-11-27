@@ -437,7 +437,7 @@ def resumen_ejecutivo(semana=None) -> dict:
         "semana": SEMANA_EJEMPLO,
         "titular": "56 municipios necesitan atención esta semana; 47 son urgentes",
         "estado_general": "ambar",
-        "frase_estado": "Atención: la deforestación reciente está por encima de lo habitual.",
+        "frase_estado": "Atención: lo marca la deforestación reciente.",
         "n_alertas": 56,
         "n_urgentes": 47,
         "n_atencion": 9,
@@ -447,23 +447,23 @@ def resumen_ejecutivo(semana=None) -> dict:
         "cambio_vs_semana_anterior": {"semana_anterior": "2026-08-24", "n_alertas": 3, "n_urgentes": 6, "focos_7d_total": -723,
                                       "texto": "Respecto a la semana anterior: 3 municipios en alerta más y 723 focos esperados menos."},
         "deforestacion": {"valor": 85829.1, "estado": "ambar",
-                          "texto": "Deforestación reciente: 85,829 ha en la semana, en atención."},
+                          "texto": "Deforestación reciente: 85,829 ha en la semana. Estado: atención."},
         "mensaje_capacidad": "56 municipios en alerta: dentro de la capacidad de atención de 70. Sobre 70 hay que priorizar y sobre 150 se supera el escenario más amplio.",
     }
 
 
 # prioridad, municipio, uf, estado, nivel, focos_7d, clase_riesgo, prob_critico, por_que
 _TOP = [
-    (1, "Altamira", "PA", 176.7, "Moderado", 0.053, "Tuvo 101 focos esta semana y 679 en las 4 anteriores."),
-    (2, "Apui", "AM", 167.6, "Moderado", 0.012, "Tuvo 115 focos esta semana y 706 en las 4 anteriores."),
-    (3, "Novo Aripuana", "AM", 166.4, "Moderado", 0.017, "Tuvo 232 focos esta semana y 262 en las 4 anteriores."),
-    (4, "Sao Felix do Xingu", "PA", 165.8, "Alto", 0.077, "Tuvo 126 focos esta semana y el riesgo de fuego INPE es alto (0.85)."),
-    (5, "Jacareacanga", "PA", 141.6, "Moderado", 0.034, "Tuvo 108 focos esta semana y 352 en las 4 anteriores."),
-    (6, "Itaituba", "PA", 109.3, "Moderado", 0.018, "Tuvo 92 focos esta semana y 491 en las 4 anteriores."),
-    (7, "Colniza", "MT", 78.6, "Moderado", 0.018, "Tuvo 31 focos esta semana y 501 en las 4 anteriores."),
-    (8, "Novo Progresso", "PA", 69.1, "Moderado", 0.050, "Tuvo 53 focos esta semana y el riesgo de fuego INPE es alto (0.86)."),
-    (9, "Labrea", "AM", 58.9, "Bajo", 0.030, "Tuvo 68 focos esta semana y 153 en las 4 anteriores."),
-    (10, "Autazes", "AM", 55.2, "Alto", 0.094, "Tuvo 92 focos esta semana y lleva 10 días sin lluvia."),
+    (1, "Altamira", "PA", 176.7, "Moderado", 0.053, "Tuvo 101 focos esta semana y acumuló 679 focos en las 4 semanas anteriores."),
+    (2, "Apui", "AM", 167.6, "Moderado", 0.012, "Tuvo 115 focos esta semana y acumuló 706 focos en las 4 semanas anteriores."),
+    (3, "Novo Aripuana", "AM", 166.4, "Moderado", 0.017, "Tuvo 232 focos esta semana y acumuló 262 focos en las 4 semanas anteriores."),
+    (4, "Sao Felix do Xingu", "PA", 165.8, "Alto", 0.077, "Tuvo 126 focos esta semana y acumuló 383 focos en las 4 semanas anteriores."),
+    (5, "Jacareacanga", "PA", 141.6, "Moderado", 0.034, "Tuvo 108 focos esta semana y acumuló 352 focos en las 4 semanas anteriores."),
+    (6, "Itaituba", "PA", 109.3, "Moderado", 0.018, "Tuvo 92 focos esta semana y acumuló 491 focos en las 4 semanas anteriores."),
+    (7, "Colniza", "MT", 78.6, "Moderado", 0.018, "Tuvo 31 focos esta semana y acumuló 501 focos en las 4 semanas anteriores."),
+    (8, "Novo Progresso", "PA", 69.1, "Moderado", 0.050, "Tuvo 53 focos esta semana y acumuló 310 focos en las 4 semanas anteriores."),
+    (9, "Labrea", "AM", 58.9, "Bajo", 0.030, "Tuvo 68 focos esta semana y acumuló 153 focos en las 4 semanas anteriores."),
+    (10, "Autazes", "AM", 55.2, "Alto", 0.094, "Tuvo 92 focos esta semana y acumuló 81 focos en las 4 semanas anteriores."),
 ]
 
 
@@ -493,7 +493,8 @@ def plan_por_estado(semana=None) -> pd.DataFrame:
 
 
 def confianza_modelo(semana=None) -> dict:
-    return {
+    fich = {f["id"]: f for f in json.loads(F_FICHAS.read_text(encoding="utf-8"))}
+    d = {
         "semana": SEMANA_EJEMPLO,
         "semana_evaluada": "2026-08-24",
         "estado": "verde",
@@ -506,10 +507,20 @@ def confianza_modelo(semana=None) -> dict:
             {"id": "control_recall_alerta", "nombre": "Alertas acertadas", "valor": 57.143, "unidad": "%", "umbral": 32.6,
              "estado": "verde", "texto": "De cada 10 municipios con fuego muy alto, avisó 5.7. Mínimo aceptado: 3.3."},
             {"id": "control_falsas_alarmas", "nombre": "Avisos que no se confirmaron", "valor": 1.153, "unidad": "%", "umbral": 5.15,
-             "estado": "verde", "texto": "Avisó sin confirmarse en 1.2 % de los municipios sin fuego muy alto. Máximo aceptado: 5.2 %."},
+             "estado": "verde", "texto": "Avisó sin confirmarse en 1.2 % de los municipios sin fuego muy alto. Máximo aceptado: 5.15 %."},
         ],
         "nota": "Los indicadores se miden con semanas que ya tienen dato real.",
     }
+    for i in d["indicadores"]:
+        f = fich[i["id"]]
+        i.update(nombre_tecnico=f["nombre"], ayuda=f["que_mide"], accion=f["accion_sugerida"])
+    return d
+
+
+def resumen_post_ingesta(semana=None) -> dict:
+    r = resumen_ejecutivo(semana)
+    return {"semana": r["semana"], "n_alertas": r["n_alertas"], "n_urgentes": r["n_urgentes"], "titular": r["titular"],
+            "cambio_estado_modelo": None}
 
 
 def info_base() -> dict:
