@@ -281,7 +281,7 @@ def kpis_resultado(obs_semana, pred_semana, obs_historico, semana):
 
     # 6. PM2.5
     oms, conama = par["referencias_de_contexto"]["valor"]["pm2_5_oms_ug_m3"], par["referencias_de_contexto"]["valor"]["pm2_5_conama_pi1_ug_m3"]
-    base6 = "negocio: OMS (15) y CONAMA PI-1 (60)"
+    base6 = f"negocio: OMS ({oms}) y CONAMA PI-1 ({conama})"
     n6 = "Calidad del aire, PM2.5 (contexto)"
     p6 = pd.DataFrame({"uf": obs["uf"], "v": _col(obs, "pm2_5_reanalise")}).dropna() if not obs.empty else pd.DataFrame()
     if p6.empty:
@@ -405,6 +405,35 @@ def kpis_control_global(df_pred_vs_real):
     return {"mae": float(g.err / g.n), "recall_alerta": float(g.tp / g.pos), "falsas_alarmas": float(g.fp / g.neg)}
 
 
+def tarjetas_control(fila) -> list[dict]:
+    """Las 3 tarjetas de control con el formato de los KPI. `fila`: última fila de kpis_control() hasta la semana, o None."""
+    u = umbrales_control()
+    base = _cargar()[2]["kpi_control"]["ventanas_moviles"]["fuente"]
+    v_mae, v_rf = u["ventana_mae"], u["ventana_recall_fa"]
+
+    def tarjeta(id_, nombre, columna, escala, unidad, umbral, minimo, lectura_ok, lectura_mal, ventana):
+        valor = None if fila is None or pd.isna(fila[columna]) else float(fila[columna]) * escala
+        umbral = round(umbral * escala, 4)
+        d = dict(id=id_, nombre=nombre, valor=None, unidad=unidad, estado="sin_dato", umbral_ambar=umbral, umbral_rojo=umbral,
+                 base_umbral=base, lectura="Sin dato: faltan semanas con dato real para esta ventana.")
+        if valor is None:
+            return d
+        malo = valor < umbral if minimo else valor > umbral
+        nota = f" (medido con las últimas {ventana} semanas, hasta la semana base {fila['semana_base']})."
+        d.update(valor=round(valor, 3), estado="rojo" if malo else "verde", lectura=(lectura_mal if malo else lectura_ok) + nota)
+        return d
+
+    return [
+        tarjeta("control_mae_movil", f"Error medio móvil ({v_mae} semanas)", "mae_movil_4s", 1, "focos por municipio", u["mae_max"], False,
+                "Error de la proyección de focos a 7 días dentro del umbral", "Error de la proyección fuera del umbral", v_mae),
+        tarjeta("control_recall_alerta", "Alertas detectadas (recall)", "recall_alerta", 100, "%", u["recall_min"], True,
+                "Se detecta la parte esperada de los municipios en nivel Muy elevado",
+                "Se están dejando sin alertar municipios en nivel Muy elevado", v_rf),
+        tarjeta("control_falsas_alarmas", "Falsas alarmas", "falsas_alarmas", 100, "%", u["fa_max"], False,
+                "Pocas alertas sin nivel Muy elevado real", "Demasiadas alertas sin nivel Muy elevado real", v_rf),
+    ]
+
+
 def estado_modelo(df_kpis_control):
     """Estado del modelo en la última semana y semanas que salieron de algún umbral."""
     if df_kpis_control is None or df_kpis_control.empty:
@@ -511,8 +540,8 @@ def generar_fichas(ruta=RUTA_FICHAS):
           "Qué tan fuerte es la cantidad de focos de calor de un municipio en la semana, comparada con lo normal de la temporada.",
           "Sin focos si hay 0; Habitual si hay hasta p50; Elevado si hay hasta p75; Muy elevado si hay más que p75. El KPI muestra el porcentaje de municipios con focos que están en Muy elevado.",
           f"Hasta {NIVEL_VERDE_MAX_PCT:.0f} % de los municipios con focos en Muy elevado",
-          f"De {NIVEL_VERDE_MAX_PCT:.0f} % hasta {NIVEL_AMBAR_MAX_PCT:.0f} %", f"Más de {NIVEL_AMBAR_MAX_PCT:.0f} %",
-          f"Cortes por temporada calculados con las semanas con focos de 2022 a 2024. Temporada húmeda: p50 {c['humeda']['p50']:.0f} y p75 {c['humeda']['p75']:.0f} focos. Temporada seca ({par['nivel_focos_municipio_semana']['valor']['seca']}): p50 {c['seca']['p50']:.0f} y p75 {c['seca']['p75']:.0f} focos. Por construcción, cerca de 25 % de los casos con focos supera el p75, por eso ese es el límite verde.",
+          f"Más de {NIVEL_VERDE_MAX_PCT:.0f} % y hasta {NIVEL_AMBAR_MAX_PCT:.0f} %", f"Más de {NIVEL_AMBAR_MAX_PCT:.0f} %",
+          f"Los cortes por temporada y el límite verde salen de las semanas con focos de 2022 a 2024. Temporada húmeda: p50 {c['humeda']['p50']:.0f} y p75 {c['humeda']['p75']:.0f} focos. Temporada seca ({par['nivel_focos_municipio_semana']['valor']['seca']}): p50 {c['seca']['p50']:.0f} y p75 {c['seca']['p75']:.0f} focos. Por construcción, cerca de 25 % de los casos con focos supera el p75, por eso ese es el límite verde.",
           f"El límite de {NIVEL_AMBAR_MAX_PCT:.0f} % para el rojo es un supuesto del equipo (sin dato oficial).",
           "BDQueimadas (INPE), panel semanal por municipio.",
           "El conteo depende de que el satélite pase y no haya nubes; un municipio grande tiene más focos que uno pequeño. Los cortes son nacionales, no por municipio.",
@@ -523,8 +552,8 @@ def generar_fichas(ruta=RUTA_FICHAS):
           f"Alerta si {u['factor_k']} x focos predichos supera el p75 de la temporada de la semana proyectada (nivel Muy elevado). Se cuentan los municipios en alerta y se comparan con la capacidad.",
           f"Hasta {cap['valor']['base']} municipios en alerta", f"De {cap['valor']['base'] + 1} a {cap['valor']['sensibilidad'][1]} municipios",
           f"Más de {cap['valor']['sensibilidad'][1]} municipios",
-          f"La regla de alerta (k={u['factor_k']}, p75 por temporada) sale de la validación con datos de 2022 a 2024.",
-          f"Capacidad base de {cap['valor']['base']} municipios (se probó entre {cap['valor']['sensibilidad'][0]} y {cap['valor']['sensibilidad'][1]}). {cap['fuente']}.",
+          f"La regla que decide qué municipio entra en alerta sale de la validación con datos de 2022 a 2024, pero los límites de capacidad no salen de datos. La regla es: {u['factor_k']} x focos predichos por encima del p75 de la temporada.",
+          f"La capacidad de {cap['valor']['base']} municipios y el tope de {cap['valor']['sensibilidad'][1]} son un supuesto del equipo, sin dato oficial. Se probó entre {cap['valor']['sensibilidad'][0]} y {cap['valor']['sensibilidad'][1]}. {cap['fuente']}.",
           "Predicciones del modelo de focos a 7 días.",
           "La capacidad es un supuesto declarado; no hay dato oficial de brigadas. Con datos semanales no se sabe el día exacto del incendio.",
           "Ámbar o rojo: priorizar la lista de alertas por orden de prioridad, pedir apoyo de brigadas de otros estados y confirmar la capacidad real con la autoridad.")
@@ -532,9 +561,9 @@ def generar_fichas(ruta=RUTA_FICHAS):
     ficha("variacion_interanual", "Variación interanual de focos por estado",
           "Cuánto subieron o bajaron los focos de las últimas 4 semanas frente al mismo periodo del año anterior, en cada estado.",
           f"(focos de las últimas 4 semanas - focos del mismo periodo un año antes) / focos del periodo anterior x 100. Solo se calcula si el periodo anterior tuvo al menos {BASE_MINIMA_INTERANUAL} focos. El KPI muestra el estado con mayor aumento.",
-          f"Hasta {INTERANUAL_AMBAR_PCT:.0f} %", f"De {INTERANUAL_AMBAR_PCT:.0f} % hasta {ref} %", f"Más de {ref} %",
-          f"Con 2023 y 2024 (ventana de 4 semanas por estado, {ia['n_observaciones']} casos), la referencia de {ref} % cae en el percentil {ia['percentil_de_la_referencia']}: {ia['porcentaje_que_supera_referencia']} % de los casos la supera y {ia['porcentaje_que_supera_ambar']} % supera {INTERANUAL_AMBAR_PCT:.0f} %. Mediana {ia['p50']} %, p75 {ia['p75']} %, p90 {ia['p90']} %. Se mantiene el valor del negocio como alerta temprana, sabiendo que el rojo se activa con frecuencia en meses de subida.",
-          f"{par['variacion_interanual_de_focos']['fuente']}. El {INTERANUAL_AMBAR_PCT:.0f} % del ámbar es un supuesto del equipo.",
+          f"Hasta {INTERANUAL_AMBAR_PCT:.0f} %", f"Más de {INTERANUAL_AMBAR_PCT:.0f} % y hasta {ref} %", f"Más de {ref} %",
+          f"Los límites no salen de los datos: con 2023 y 2024 solo se comprobó que {ia['porcentaje_que_supera_referencia']} % de los casos supera {ref} % y {ia['porcentaje_que_supera_ambar']} % supera {INTERANUAL_AMBAR_PCT:.0f} %. Se usó una ventana de 4 semanas por estado ({ia['n_observaciones']} casos): la referencia de {ref} % cae en el percentil {ia['percentil_de_la_referencia']}, con mediana {ia['p50']} %, p75 {ia['p75']} % y p90 {ia['p90']} %. Se mantiene como alerta temprana, sabiendo que el rojo se activa con frecuencia en meses de subida.",
+          f"El {ref} % del rojo y el {INTERANUAL_AMBAR_PCT:.0f} % del ámbar son un supuesto del equipo. El {ref} % se inspira en un caso observado ({par['variacion_interanual_de_focos']['fuente']}).",
           "BDQueimadas (INPE), panel semanal agregado por estado.",
           "Con pocos focos el porcentaje se dispara; por eso se exige una base mínima. Un año anterior muy bueno o muy malo cambia la lectura. Solo hay datos desde 2022.",
           "Ámbar o rojo: mirar el estado y el mes, comparar con las lluvias y reforzar la prevención en ese estado.")
@@ -544,9 +573,9 @@ def generar_fichas(ruta=RUTA_FICHAS):
           f"Horizonte del modelo ({HORIZONTE_DIAS} días) comparado con la anticipación mínima ({ant} días).",
           f"Horizonte de {ant} días o más", "No se usa", f"Horizonte menor a {ant} días",
           "No se usa dato pasado: el horizonte es una decisión de diseño del modelo.",
-          f"Anticipación mínima de {ant} días. {par['anticipacion_minima']['fuente']}.",
+          f"La anticipación mínima de {ant} días es un supuesto del equipo. Referencia: {par['anticipacion_minima']['fuente']}.",
           "Diseño del modelo (ia_models/modelos_metadata.json).",
-          "Es informativo y un supuesto declarado: con datos semanales no se mide el tiempo real entre la alerta y el incendio.",
+          "Es un supuesto del equipo y solo informativo: con datos semanales no se mide el tiempo real entre la alerta y el incendio.",
           "Rojo: el aviso llega tarde; revisar si el modelo cambió de horizonte antes de usar las alertas.")
 
     ficha("riesgo_fuego_inpe", "Riesgo de fuego INPE (contexto)",
@@ -554,7 +583,7 @@ def generar_fichas(ruta=RUTA_FICHAS):
           "Promedio del riesgo_fuego_promedio de los municipios del estado; el KPI muestra el estado con valor más alto.",
           f"Menor a {inpe[1]}", f"De {inpe[1]} a {inpe[2]}", f"Mayor a {inpe[2]}",
           "No se calculó con datos propios.",
-          f"Cortes del INPE {inpe} (el {inpe[3]} marca riesgo crítico). El índice se deriva del clima (lluvia, humedad, temperatura), no mide focos reales.",
+          f"Norma externa: los límites {inpe[1]} y {inpe[2]} son cortes del índice de riesgo de fuego del INPE. Los cortes completos son {inpe} (el {inpe[3]} marca riesgo crítico). El índice se deriva del clima (lluvia, humedad, temperatura), no mide focos reales.",
           "INPE, riesgo de fuego diario, promedio semanal.",
           "Es solo contexto: depende del clima y puede ser alto sin que haya focos. Algunos municipios no tienen dato y se omiten del promedio.",
           "Ámbar o rojo: tomarlo como aviso de condiciones secas y combinarlo con las alertas del modelo.")
@@ -564,7 +593,7 @@ def generar_fichas(ruta=RUTA_FICHAS):
           "Promedio semanal de PM2.5 de los municipios del estado; el KPI muestra el estado con mayor valor.",
           f"Hasta {oms} ug/m3", f"Más de {oms} y hasta {conama} ug/m3", f"Más de {conama} ug/m3",
           "No se calculó con datos propios.",
-          f"Guía de la OMS ({oms} ug/m3) y estándar CONAMA PI-1 de Brasil ({conama} ug/m3).",
+          f"Normas externas: guía de la OMS ({oms} ug/m3) y estándar CONAMA PI-1 de Brasil ({conama} ug/m3).",
           "Reanálisis atmosférico (CAMS), promedio semanal por municipio.",
           "Es un modelo de reanálisis, no una estación de medición; puede subestimar picos locales.",
           "Ámbar o rojo: avisar a salud pública y recomendar a la población evitar esfuerzo físico al aire libre.")
@@ -572,17 +601,18 @@ def generar_fichas(ruta=RUTA_FICHAS):
     ficha("deforestacion_deter", "Alertas de deforestación DETER (contexto)",
           "Hectáreas con alerta de deforestación en la semana en los estados analizados.",
           "Suma semanal de deter_area_ha; se compara con los percentiles de la serie semanal de 2022 a 2024.",
-          f"Hasta {p75d:,.0f} ha (p75)", f"De {p75d:,.0f} a {p90d:,.0f} ha", f"Más de {p90d:,.0f} ha (p90)",
-          "Percentiles p75 (ámbar) y p90 (rojo) de la serie semanal de 2022 a 2024, calculados solo con entrenamiento.",
+          f"Hasta {p75d:,.0f} ha (p75)", f"Más de {p75d:,.0f} y hasta {p90d:,.0f} ha", f"Más de {p90d:,.0f} ha (p90)",
+          "El ámbar empieza en el nivel que solo superó 1 de cada 4 semanas de 2022 a 2024 y el rojo, 1 de cada 10. Son los percentiles p75 y p90 de la serie semanal, calculados solo con entrenamiento.",
           "Sin umbral del negocio.",
           "DETER (INPE), alertas de deforestación; panel semanal completo.",
-          "El DETER del Hito 2 estaba truncado; aquí se usa el panel completo. Las alertas se publican con retraso y pueden corregirse después.",
+          "Las alertas se publican con retraso y pueden corregirse después. El DETER del Hito 2 estaba truncado; aquí se usa el panel completo.",
           "Ámbar o rojo: cruzar con focos en el mismo municipio, porque la deforestación suele anteceder al fuego.")
 
     k = meta["kpi_control"]
     vm = k["ventanas_moviles"]
     dist, pu = vm["distribucion_validacion"], vm["percentiles_usados"]
     v_mae, v_rf = vm["ventana_mae_semanas"], vm["ventana_recall_falsas_alarmas_semanas"]
+    origen = "Se calculó con pronósticos de 2023 y 2024 sobre semanas que el modelo no había visto: el límite es "
     comun = (f"Umbrales calculados como percentiles de las ventanas móviles de las predicciones fuera de muestra de los 4 pliegos de validación "
              f"(2023 y 2024; modelo reajustado en cada pliego con margen de 4 semanas). Ventanas del MAE: {v_mae} semanas; recall y falsas alarmas: {v_rf} semanas, "
              f"porque con {v_mae} semanas hay pocas alertas reales y el recall sale ruidoso.")
@@ -590,7 +620,7 @@ def generar_fichas(ruta=RUTA_FICHAS):
           f"Error promedio del modelo (en focos por municipio) en las últimas {v_mae} semanas.",
           f"Promedio de |focos reales - focos predichos| de todos los municipios en las últimas {v_mae} semanas.",
           f"Hasta {u['mae_max']:.3f}", "No se usa", f"Más de {u['mae_max']:.3f} (con dos semanas seguidas se recomienda reentrenar)",
-          f"{comun} Umbral = percentil {pu['mae_movil_max']} de la distribución (mediana {dist['mae_movil_4s']['p50']:.2f}, p90 {dist['mae_movil_4s']['p90']:.2f}, {vm['n_ventanas']['mae']} ventanas).",
+          f"{origen}el error que solo se superó en {100 - pu['mae_movil_max']} de cada 100 periodos. {comun} Umbral = percentil {pu['mae_movil_max']} de la distribución (mediana {dist['mae_movil_4s']['p50']:.2f}, p90 {dist['mae_movil_4s']['p90']:.2f}, {vm['n_ventanas']['mae']} ventanas).",
           "Sin umbral del negocio.", "Predicciones del modelo y focos observados de la semana objetivo.",
           f"Necesita {v_mae} semanas con focos observados. El error sube de forma natural en la temporada seca, por eso el umbral es más holgado que el error de la temporada húmeda.",
           "Si sale en vigilar, revisar los datos de entrada; si se repite dos semanas, pedir el reentrenamiento del modelo.")
@@ -599,18 +629,18 @@ def generar_fichas(ruta=RUTA_FICHAS):
           "De los municipios que sí tuvieron una semana Muy elevada, cuántos el modelo avisó.",
           f"Alertas acertadas / municipios con semana Muy elevada, en las últimas {v_rf} semanas. Alerta = {u['factor_k']} x focos predichos > p75 de la temporada ({u['umbral_humeda']:.0f} húmeda, {u['umbral_seca']:.0f} seca).",
           f"{u['recall_min']:.3f} o más", "No se usa", f"Menor a {u['recall_min']:.3f} (con dos semanas seguidas se recomienda reentrenar)",
-          f"{comun} Umbral = percentil {pu['recall_alerta_min']} de la distribución (mediana {dist['recall_alerta']['p50']:.2f}, p10 {dist['recall_alerta']['p10']:.3f}, {vm['n_ventanas']['recall_y_falsas_alarmas']} ventanas).",
+          f"{origen}el acierto del que solo {pu['recall_alerta_min']} de cada 100 periodos quedaron por debajo. {comun} Umbral = percentil {pu['recall_alerta_min']} de la distribución (mediana {dist['recall_alerta']['p50']:.2f}, p10 {dist['recall_alerta']['p10']:.3f}, {vm['n_ventanas']['recall_y_falsas_alarmas']} ventanas).",
           "Sin umbral del negocio.", "Predicciones del modelo y focos observados.",
-          f"Se calcula juntando {v_rf} semanas porque una sola tiene pocas alertas; se exige un mínimo de {MIN_ALERTAS_REALES_RECALL} alertas reales en la ventana. En 2025 el recall global fue {k['comprobacion_2025']['recall_alerta']:.3f}.",
+          f"Se calcula juntando {v_rf} semanas porque una sola tiene pocas alertas; se exige un mínimo de {MIN_ALERTAS_REALES_RECALL} alertas reales en la ventana. En 2025 la proporción global de alertas acertadas fue {k['comprobacion_2025']['recall_alerta']:.3f}.",
           "Si sale en vigilar, no confiar solo en el modelo y apoyarse en el nivel de focos observado; dos semanas seguidas, reentrenar.")
 
     ficha("control_falsas_alarmas", "Tasa de falsas alarmas",
           "De los municipios que no tuvieron semana Muy elevada, cuántos el modelo marcó en alerta por error.",
           f"Alertas falsas / municipios sin semana Muy elevada, en las últimas {v_rf} semanas.",
           f"Hasta {u['fa_max']:.4f}", "No se usa", f"Más de {u['fa_max']:.4f} (se marca vigilar)",
-          f"{comun} Umbral = percentil {pu['falsas_alarmas_max']} de la distribución (mediana {dist['falsas_alarmas']['p50']:.4f}, p90 {dist['falsas_alarmas']['p90']:.4f}).",
+          f"{origen}la proporción de avisos de más que solo se superó en {100 - pu['falsas_alarmas_max']} de cada 100 periodos. {comun} Umbral = percentil {pu['falsas_alarmas_max']} de la distribución (mediana {dist['falsas_alarmas']['p50']:.4f}, p90 {dist['falsas_alarmas']['p90']:.4f}).",
           "Sin umbral del negocio.", "Predicciones del modelo y focos observados.",
-          "Muchas falsas alarmas gastan la capacidad de respuesta; subir el factor k las aumenta y bajarlo reduce el recall.",
+          "Muchas falsas alarmas gastan la capacidad de respuesta. Subir el factor de la alerta las aumenta y bajarlo hace que se acierten menos alertas.",
           "Si sale en vigilar, revisar si la lista de alertas supera la capacidad y confirmar en terreno antes de movilizar equipos.")
 
     Path(ruta).parent.mkdir(parents=True, exist_ok=True)

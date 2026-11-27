@@ -56,7 +56,10 @@ print("      estado_modelo:", K.estado_modelo(ctl)["estado"], "-", len(K.estado_
 em = K.estado_modelo(ctl)
 chequeo("estado_modelo no dice 'dentro de los umbrales' sin mencionar semanas fuera", em["estado"] != "normal" or not em["semanas_fuera_umbral"] or "salieron" in em["mensaje"], f"({em['mensaje']})")
 vm = json.loads(K.RUTA_META.read_text(encoding="utf-8"))["kpi_control"]
-chequeo("metadato con ventanas_moviles y claves previas intactas", "ventanas_moviles" in vm and abs(vm["mae_movil_4_semanas_maximo"]["final"] - 5.786892274941955) < 1e-9)
+uv = vm["ventanas_moviles"]["umbrales"]
+chequeo("metadato: los valores finales son los de ventanas_moviles",
+        (vm["mae_movil_4_semanas_maximo"]["final"], vm["recall_alerta_minimo"]["final"], vm["tasa_falsas_alarmas_maximo"]["final"])
+        == (uv["mae_movil_max"], uv["recall_alerta_min"], uv["falsas_alarmas_max"]))
 for etq, x in (("2025", p7),):
     c = K.kpis_control(x)
     print(f"      semanas {etq} fuera de umbral: {(c.estado != 'normal').mean() * 100:.1f} % (reentrenar {(c.estado == 'reentrenar recomendado').mean() * 100:.1f} %)")

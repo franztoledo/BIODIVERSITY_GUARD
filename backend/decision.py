@@ -3,6 +3,10 @@
 No calcula KPI ni fija umbrales propios: usa `backend/kpis.py` (a través de `backend/servicio.py`), las tablas de la base,
 `docs/fichas_kpi.json` y `docs/estrategias.json`.
 
+Semáforo general de la semana: lo deciden solo el nivel de focos, las alertas contra la capacidad, la deforestación
+reciente y la presencia de municipios urgentes. Con al menos un urgente nunca es verde; es rojo si alguno de los tres
+indicadores está en rojo. La variación interanual, el riesgo INPE, el PM2.5 y el control del modelo se muestran aparte.
+
 Regla de nivel por municipio (texto para el cliente):
 - En alerta y con nivel de focos observado "Muy elevado": Urgente.
 - En alerta en cualquier otro caso: Atención.
@@ -23,8 +27,13 @@ COLOR_NIVEL = {"Urgente": "rojo", "Atención": "ambar", "Normal": "verde", "Sin 
 PALABRA_ESTADO = {"verde": "Normal", "ambar": "Atención", "rojo": "Urgente", "sin_dato": "Sin dato"}
 ORDEN_ESTADO = {"sin_dato": 0, "verde": 1, "ambar": 2, "rojo": 3}
 COLUMNAS_TOP = ["prioridad", "municipio", "uf", "estado", "nivel", "focos_7d", "clase_riesgo", "prob_critico", "accion", "por_que"]
-COLUMNAS_PLAN = ["uf", "estado_nombre", "urgente", "atencion", "normal", "sin_focos", "sin_dato", "n_alertas", "estado",
-                 "accion_principal", "avisar_a"]
+COLUMNAS_PLAN = ["uf", "estado_nombre", "urgente", "atencion", "sin_alerta", "n_alertas", "estado", "accion_principal",
+                 "avisar_a"]
+# Plan de un estado sin ningún municipio en alerta
+ACCION_SIN_ALERTA = "Sin alerta: seguir la rutina semanal."
+# Indicadores que deciden el semáforo general (más la presencia de municipios urgentes)
+KPI_SEMAFORO = {"alertas_vs_capacidad": "los municipios en alerta frente a la capacidad de atención",
+                "nivel_focos": "el nivel de focos", "deforestacion_deter": "la deforestación reciente"}
 
 
 def _s():
@@ -140,14 +149,19 @@ def plan_por_estado(semana=None) -> pd.DataFrame:
     est = _por_id()
     filas = []
     for uf, g in t.groupby("uf"):
-        n = g["nivel"].value_counts()
-        cuenta = {k: int(n.get(v, 0)) for k, v in [("urgente", "Urgente"), ("atencion", "Atención"), ("normal", "Normal"),
-                                                    ("sin_focos", "Sin focos"), ("sin_dato", "Sin dato")]}
-        peor = next((x for x, k in [("Urgente", "urgente"), ("Atención", "atencion"), ("Normal", "normal"), ("Sin focos", "sin_focos")]
-                     if cuenta[k]), "Sin dato")
-        e = est[{"Urgente": "urgente", "Atención": "atencion", "Normal": "normal", "Sin focos": "sin_focos", "Sin dato": "atencion"}[peor]]
-        filas.append(dict(uf=uf, estado_nombre=ESTADOS_UF.get(uf, uf), **cuenta, n_alertas=int(g["es_alerta"].sum()),
-                          estado=COLOR_NIVEL[peor], accion_principal=e["accion_inmediata"], avisar_a=e["quien_la_hace"]))
+        # La acción sigue solo a los municipios en alerta; el resto va en "sin_alerta".
+        alerta = g["es_alerta"].astype(bool)
+        urgente = int((alerta & (g["nivel"] == "Urgente")).sum())
+        atencion = int((alerta & (g["nivel"] == "Atención")).sum())
+        if urgente or atencion:
+            e = est["urgente" if urgente else "atencion"]
+            color, accion = ("rojo" if urgente else "ambar"), e["accion_inmediata"]
+        else:
+            e = est["normal"]
+            color, accion = "verde", ACCION_SIN_ALERTA
+        filas.append(dict(uf=uf, estado_nombre=ESTADOS_UF.get(uf, uf), urgente=urgente, atencion=atencion,
+                          sin_alerta=int((~alerta).sum()), n_alertas=int(alerta.sum()), estado=color, accion_principal=accion,
+                          avisar_a=e["quien_la_hace"]))
     d = pd.DataFrame(filas, columns=COLUMNAS_PLAN)
     return d.sort_values(["urgente", "n_alertas", "atencion"], ascending=False, kind="mergesort").reset_index(drop=True)
 
@@ -206,24 +220,29 @@ def _mensaje_capacidad(n_al: int) -> str:
     return f"{inicio}: supera incluso el escenario más amplio de {alto}. Atender por orden de prioridad y pedir apoyo urgente a otros estados."
 
 
-def _estado_general(kpis: dict):
-    nombres = {"alertas_vs_capacidad": "los municipios en alerta frente a la capacidad de atención",
-               "nivel_focos": "el nivel de focos", "deforestacion_deter": "la deforestación reciente"}
-    estados = {i: kpis.get(i, {}).get("estado", "sin_dato") for i in nombres}
+def _estado_general(kpis: dict, n_urgentes: int = 0):
+    """(estado, frase) del semáforo general. Ver la regla en el encabezado del módulo."""
+    estados = {i: kpis.get(i, {}).get("estado", "sin_dato") for i in KPI_SEMAFORO}
     peor = max(estados.values(), key=ORDEN_ESTADO.get)
+    if n_urgentes and ORDEN_ESTADO[peor] < ORDEN_ESTADO["ambar"]:
+        peor = "ambar"
     if peor == "sin_dato":
         return peor, "Sin dato para evaluar la situación general."
     if peor == "verde":
-        return peor, "Normal: alertas, nivel de focos y deforestación reciente dentro de lo habitual."
-    causas = " y ".join(nombres[i] for i, e in estados.items() if e == peor)
-    return peor, f"{PALABRA_ESTADO[peor]}: lo marca {causas}."
+        return peor, "Normal: ningún municipio urgente; alertas, nivel de focos y deforestación reciente dentro de lo habitual."
+    causas = [KPI_SEMAFORO[i] for i, e in estados.items() if e == peor]
+    if n_urgentes:
+        causas.append(f"{n_urgentes} {'municipio urgente' if n_urgentes == 1 else 'municipios urgentes'}")
+    lista = causas[0] if len(causas) == 1 else ", ".join(causas[:-1]) + " y " + causas[-1]
+    return peor, f"{PALABRA_ESTADO[peor]}: por {lista}."
 
 
 def resumen_ejecutivo(semana=None) -> dict:
     s = _s()._sem(semana)
     kpis = {k["id"]: k for k in _s().resumen_kpis(s)}
     n_al, n_urg, f7, f30 = _conteos(s)
-    estado, frase = _estado_general(kpis)
+    estado, frase = _estado_general(kpis, n_urg)
+    clases = _s().predicciones(s)["clase_riesgo"].value_counts()
     deter = kpis["deforestacion_deter"]
     if deter["valor"] is None:
         texto_deter = "Deforestación reciente: sin dato esta semana."
@@ -233,6 +252,8 @@ def resumen_ejecutivo(semana=None) -> dict:
     return dict(semana=s, titular=_titular(n_al, n_urg) if hay else f"No hay pronóstico para la semana {s}",
                 estado_general=estado, frase_estado=frase, n_alertas=n_al, n_urgentes=n_urg, n_atencion=n_al - n_urg,
                 capacidad=_capacidad()[0], focos_7d_total=f7, focos_30d_total=f30,
+                n_riesgo_critico=int(clases.get("Crítico", 0)), n_riesgo_alto=int(clases.get("Alto", 0)),
+                n_riesgo_sin_dato=int(clases.get("Sin dato", 0)),
                 cambio_vs_semana_anterior=_cambio(s, n_al, n_urg, f7),
                 deforestacion=dict(valor=None if deter["valor"] is None else round(float(deter["valor"]), 1), estado=deter["estado"], texto=texto_deter),
                 mensaje_capacidad=_mensaje_capacidad(n_al))
@@ -281,6 +302,20 @@ def confianza_modelo(semana=None) -> dict:
         estado, titulo, mensaje = _TITULOS[f["estado"]]
     return dict(semana=s, semana_evaluada=None if f is None else f["semana_base"], estado=estado, titulo=titulo, mensaje=mensaje,
                 indicadores=indicadores, nota="Los indicadores se miden con semanas que ya tienen dato real.")
+
+
+def parametros_control() -> dict:
+    """Umbrales de control del modelo y las semanas con que se mide cada uno."""
+    u = K.umbrales_control()
+    return dict(mae_max=u["mae_max"], recall_min=u["recall_min"], fa_max=u["fa_max"], ventana_error=u["ventana_mae"],
+                ventana_alertas=u["ventana_recall_fa"])
+
+
+def metricas_frentes() -> dict:
+    """Resultado de cada frente con datos de 2025, que los modelos no usaron para aprender (modelos_metadata.json)."""
+    m = K._cargar()[2]["modelos"]
+    f7, f30, f2 = (m[x]["metricas"]["prueba_2025"] for x in ("f1_7d", "f1_30d", "f2"))
+    return dict(periodo="2025", error_7d=f7["MAE"], error_30d=f30["MAE"], f1_macro=f2["F1_macro"], recall_critico=f2["recall_critico"])
 
 
 # ---------------------------------------------------------------- después de la ingesta

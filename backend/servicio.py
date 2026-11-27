@@ -272,7 +272,8 @@ def umbrales_contexto() -> dict:
     p75, p90 = K.umbrales_deter()
     return {
         "riesgo_fuego": {"cortes": v["riesgo_fuego_inpe"], "clases": ["Mínimo", "Bajo", "Medio", "Alto", "Crítico"], "fuente": "Cortes del INPE; " + ref["fuente"]},
-        "pm2_5": {"ambar": v["pm2_5_oms_ug_m3"], "rojo": v["pm2_5_conama_pi1_ug_m3"], "unidad": "µg/m³", "fuente": "Guía OMS (15) y estándar CONAMA PI-1 (60)"},
+        "pm2_5": {"ambar": v["pm2_5_oms_ug_m3"], "rojo": v["pm2_5_conama_pi1_ug_m3"], "unidad": "µg/m³",
+                  "fuente": f"Guía OMS ({v['pm2_5_oms_ug_m3']}) y estándar CONAMA PI-1 ({v['pm2_5_conama_pi1_ug_m3']})"},
         "deter": {"ambar": float(p75), "rojo": float(p90), "unidad": "ha por semana (suma de los estados)",
                   "fuente": "P75 y P90 del área semanal DETER en 2022 a 2024 (solo entrenamiento)"},
     }
@@ -311,30 +312,9 @@ def estado_modelo() -> dict:
 
 # ---------------------------------------------------------------------- KPI
 def _kpis_control_tarjetas(semana: str) -> list[dict]:
-    u = K.umbrales_control()
     k = _control_df()
     k = k[k.semana_base <= semana]
-    f = k.iloc[-1] if len(k) else None
-    base = K._cargar()[2]["kpi_control"]["regla"]
-    nota = "" if f is None else f" (ventana de 4 semanas que termina en la semana base {f.semana_base})"
-
-    def tarjeta(id_, nombre, valor, unidad, umbral, tipo_min, lectura_ok, lectura_mal):
-        if valor is None or pd.isna(valor):
-            return dict(id=id_, nombre=nombre, valor=None, unidad=unidad, estado="sin_dato", umbral_ambar=umbral, umbral_rojo=umbral,
-                        base_umbral=base, lectura="Sin dato: faltan semanas con dato real para esta ventana.")
-        malo = valor < umbral if tipo_min else valor > umbral
-        return dict(id=id_, nombre=nombre, valor=round(float(valor), 3), unidad=unidad, estado="rojo" if malo else "verde",
-                    umbral_ambar=umbral, umbral_rojo=umbral, base_umbral=base, lectura=(lectura_mal if malo else lectura_ok) + nota + ".")
-
-    v = lambda c, esc=1: None if f is None or pd.isna(f[c]) else f[c] * esc  # noqa: E731
-    return [
-        tarjeta("control_mae_movil", "Error medio móvil (4 semanas)", v("mae_movil_4s"), "focos por municipio", u["mae_max"], False,
-                "Error de la proyección de focos a 7 días dentro del umbral", "Error de la proyección fuera del umbral"),
-        tarjeta("control_recall_alerta", "Alertas detectadas (recall)", v("recall_alerta", 100), "%", 100 * u["recall_min"], True,
-                "Se detecta la parte esperada de los municipios en nivel Muy elevado", "Se están dejando sin alertar municipios en nivel Muy elevado"),
-        tarjeta("control_falsas_alarmas", "Falsas alarmas", v("falsas_alarmas", 100), "%", 100 * u["fa_max"], False,
-                "Pocas alertas sin nivel Muy elevado real", "Demasiadas alertas sin nivel Muy elevado real"),
-    ]
+    return K.tarjetas_control(k.iloc[-1] if len(k) else None)
 
 
 def resumen_kpis(semana) -> list[dict]:
@@ -537,8 +517,8 @@ def salud() -> dict:
 
 
 # ---------------------------------------------------------------- capa de decisión (contrato de la entrega final)
-from backend.decision import (confianza_modelo, estrategias, plan_por_estado, resumen_ejecutivo,  # noqa: E402,F401
-                              resumen_post_ingesta, top_prioridades)
+from backend.decision import (confianza_modelo, estrategias, metricas_frentes, parametros_control,  # noqa: E402,F401
+                              plan_por_estado, resumen_ejecutivo, resumen_post_ingesta, top_prioridades)
 
 if "info_base" not in globals():  # si el servicio ya define info_base (capa de base de datos), esa manda
     from backend.decision import info_base  # noqa: E402,F401
