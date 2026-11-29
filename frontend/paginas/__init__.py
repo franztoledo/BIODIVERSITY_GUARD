@@ -51,7 +51,7 @@ def fichas(sv) -> dict:
 
 # El prefijo "_" en _sv evita que Streamlit intente calcular el hash del módulo del servicio.
 @st.cache_data(show_spinner=False)
-def resumen(_sv, nombre, semana, version) -> dict:
+def resumen_de_semana(_sv, nombre, semana, version) -> dict:  # no llamarla «resumen»: así se llama una página
     return _sv.resumen_ejecutivo(semana)
 
 

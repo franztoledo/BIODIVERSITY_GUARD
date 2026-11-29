@@ -1,15 +1,26 @@
 """Página «Por qué el modelo es aceptable» (perfil Técnico).
 
-No reentrena ni recalcula nada: las cifras salen de metadata_modelos() (modelos_metadata.json), metricas_frentes() y
-parametros_control(). Las frases de comparación se arman según cuál cifra sea mayor, para no afirmar lo que no se cumple.
+No reentrena ni predice: las cifras salen de metadata_modelos() (modelos_metadata.json), metricas_frentes() y
+parametros_control(); la comparación de candidatos, de resultados/*_metricas.csv; las matrices, de
+resultados/matrices_confusion_2025.json (backend/generar_matrices.py). Las frases de comparación se arman según cuál cifra
+sea mayor, para no afirmar lo que no se cumple.
 """
 import logging
+import sys
+from pathlib import Path
 
+import plotly.graph_objects as go
 import streamlit as st
 
 import estilos as E
 import textos as T
 from paginas.que_hacer import esc, estilos, tabla
+from textos_modelo import COLOR_ELEGIDO, COLOR_OTROS, MC, MX
+
+RAIZ = Path(__file__).resolve().parents[2]
+if str(RAIZ) not in sys.path:
+    sys.path.insert(0, str(RAIZ))
+from backend import comparacion_modelos as C  # noqa: E402
 
 X = T.MA
 
@@ -29,7 +40,7 @@ def _frente1(meta, m):
         st.write(X["f1_frase"].format(dias=dias, validacion=f"{val['media']:.1f}", prueba=f"{error_2025:.1f}",
                                       periodo=m["periodo"]))
     tabla([X["f1_horizonte"], X["f1_validacion"], X["col_prueba"].format(periodo=m["periodo"])], filas)
-    st.caption(X["f1_sin_referencia"])
+    st.caption(MC["f1_referencia_abajo"])
 
 
 def _frente2(meta, m):
@@ -61,6 +72,145 @@ def _alerta(meta, m):
         recall=X["menos" if c["recall"] < p["recall"] else "mas"],
         fa=X["menos" if c["falsas_alarmas_por_semana"] < p["falsas_alarmas_por_semana"] else "mas"],
         modelo=f"{c['falsas_alarmas_por_semana']:.1f}", referencia=f"{p['falsas_alarmas_por_semana']:.1f}"))
+
+
+# ---------------------------------------------------------------- comparación de modelos
+def _firma(*rutas) -> tuple:
+    """Fecha de los archivos: si cambian, la caché se recalcula."""
+    return tuple(Path(r).stat().st_mtime if Path(r).exists() else 0 for r in rutas)
+
+
+@st.cache_data(show_spinner=False)
+def _metricas(firma):
+    return C.cargar_metricas()
+
+
+@st.cache_data(show_spinner=False)
+def _matrices(firma):
+    return C.leer_matrices()
+
+
+def etiqueta(fila: dict) -> str:
+    """Nombre de una barra: modelo y configuración."""
+    config = C.configuracion_texto(fila, MC)
+    nombre = C.NOMBRES[fila["modelo"]]
+    return nombre if config == MC["sin_configuracion"] else f"{nombre}, {config}"
+
+
+def figura_comparacion(c: dict) -> go.Figure:
+    """Barras horizontales, de mejor (arriba) a peor, con la variación entre pruebas."""
+    f, b = c["frente"], c["barras"]
+    filas = b.to_dict("records")
+    valores = [C.numero(r["cv"], f) + (f"  {MC['elegido']}" if r["elegido"] else "") for r in filas]
+    nombres = [etiqueta(r) for r in filas]
+    figura = go.Figure(go.Bar(
+        x=b.cv, y=nombres, orientation="h", marker_color=[COLOR_ELEGIDO if r["elegido"] else COLOR_OTROS for r in filas],
+        error_x=dict(type="data", array=b.desv, color="#4B5563", thickness=1, width=4),
+        customdata=valores, hovertemplate="%{y}: %{customdata}<extra></extra>"))
+    # el valor va al principio de cada barra: al final lo taparía la línea de variación
+    for nombre, texto, r in zip(nombres, valores, filas):
+        figura.add_annotation(x=0, y=nombre, text=f"<b>{texto}</b>" if r["elegido"] else texto, showarrow=False,
+                              xanchor="left", xshift=6, font=dict(color="#FFFFFF" if r["elegido"] else "#111827", size=13))
+    figura.update_layout(height=70 + 44 * len(filas), margin=dict(l=10, r=10, t=10, b=40), showlegend=False,
+                         plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF")
+    figura.update_yaxes(autorange="reversed", automargin=True)
+    figura.update_xaxes(title_text=MC["eje"][f], rangemode="tozero", gridcolor="#E5E7EB", automargin=True)
+    return figura
+
+
+def _comparacion(meta):
+    st.subheader(MC["titulo"])
+    E.que_veo("comparacion_modelos")
+    st.write(MC["criterio"])
+    try:
+        metricas = _metricas(_firma(C.RUTA_AVANZADO, C.RUTA_BASE))
+    except OSError:
+        st.info(MC["sin_datos"])
+        return
+    E.leyenda("comparacion_modelos")
+    for frente, pestana in zip(C.FRENTES, st.tabs([MC["pestanas"][f] for f in C.FRENTES])):
+        with pestana:
+            c = C.comparar(metricas, meta, frente)
+            frase = C.frases(c, MC)
+            st.plotly_chart(figura_comparacion(c), width="stretch", key=f"cmp_{frente}", config={"displayModeBar": False})
+            if frase["nota"]:
+                st.caption(frase["nota"])
+            tabla(MC["columnas"], [[
+                esc(C.NOMBRES[r["modelo"]]), esc(C.configuracion_texto(r, MC)), C.numero(r["cv"], frente),
+                C.numero(r["p2025"], frente), f"<b>{MC['si']}</b>" if r["elegido"] else MC["no"],
+            ] for r in c["barras"].to_dict("records")])
+            st.caption(MC["tabla_nota"])
+            st.markdown("\n".join(f"- {t}" for t in [frase["validacion"], frase["prueba"], *frase["referencias"],
+                                                     MC["criterio_sisam"][c["elegido"]["sisam"]]]))
+
+
+# ---------------------------------------------------------------- matrices de confusión
+def figura_matriz(matriz, filas, columnas) -> go.Figure:
+    """Mapa de calor de un solo tono: color = porcentaje de la fila; texto = casos y porcentaje."""
+    pct = C.porcentajes_fila(matriz)
+    figura = go.Figure(go.Heatmap(
+        z=pct, x=columnas, y=filas, colorscale="Blues", reversescale=False, zmin=0, zmax=100, showscale=False,
+        xgap=2, ygap=2, text=[[f"{n:,}<br>{p:.0f} %" for n, p in zip(fn, fp)] for fn, fp in zip(matriz, pct)],
+        texttemplate="%{text}", textfont=dict(size=14), hovertemplate="%{y}. %{x}.<br>%{text}<extra></extra>"))
+    figura.update_layout(height=110 + 75 * len(filas), margin=dict(l=10, r=10, t=40, b=10), paper_bgcolor="#FFFFFF")
+    figura.update_yaxes(autorange="reversed", automargin=True, title_text=MX["eje_real"])
+    figura.update_xaxes(side="top", automargin=True, title_text=MX["eje_predicho"])
+    return figura
+
+
+def frases_riesgo(datos: dict) -> list[str]:
+    """Aciertos por clase, las dos confusiones más frecuentes y el error de una sola clase."""
+    clases, m = datos["clases"], datos["matriz"]
+    medidas, pct = C.metricas_matriz(m), C.porcentajes_fila(m)
+    frases = [MX["por_clase"].format(clase=cl, plural=MX["plural"][cl], recall=f"{10 * medidas['recall'][i]:.0f}",
+                                     precision=f"{10 * medidas['precision'][i]:.0f}") for i, cl in enumerate(clases)]
+    pares = [MX["confusion"].format(real=clases[i], predicho=clases[j], casos=f"{n:,}", pct=f"{pct[i][j]:.0f}",
+                                    plural=MX["plural"][clases[i]]) for i, j, n in C.confusiones(m)]
+    frases.append(MX["confusiones_titulo"] + "; ".join(pares) + ".")
+    frases.append(MX["una_clase"].format(pct=f"{C.errores_de_una_clase(m):.0f}"))
+    return frases
+
+
+def frases_alerta(datos: dict) -> list[str]:
+    (vn, fp), (fn, vp) = datos["matriz"]
+    recall = vp / (vp + fn)
+    return [MX["alerta_recall"].format(n=f"{10 * recall:.0f}", pct=f"{100 * recall:.1f}"),
+            MX["alerta_precision"].format(n=f"{10 * vp / (vp + fp):.0f}"),
+            MX["alerta_falsas"].format(pct=f"{100 * fp / (fp + vn):.2f}", semana=f"{fp / datos['semanas']:.1f}",
+                                       semanas=datos["semanas"])]
+
+
+def _confusion(meta):
+    st.subheader(MX["titulo"])
+    E.que_veo("matriz_confusion")
+    st.write(MX["intro"])
+    datos = _matrices(_firma(C.RUTA_MATRICES))
+    if not datos:
+        st.info(MX["sin_archivo"])
+        return
+    ok = C.verificar(datos, meta)
+    E.leyenda("matriz_confusion")
+    riesgo, alerta = st.tabs(MX["pestanas"])
+    with riesgo:
+        if not ok["f2"]:
+            st.info(MX["no_publicada"])
+        else:
+            d = datos["f2"]
+            st.plotly_chart(figura_matriz(d["matriz"], [MX["real"].format(clase=c) for c in d["clases"]],
+                                          [MX["predicho"].format(clase=c) for c in d["clases"]]),
+                            width="stretch", key="mx_f2", config={"displayModeBar": False})
+            st.caption(MX["filas"].format(usadas=f"{d['filas_usadas']:,}", total=f"{d['filas_2025']:,}"))
+            st.markdown("\n".join(f"- {t}" for t in frases_riesgo(d)))
+    with alerta:
+        if not ok["alerta"]:
+            st.info(MX["no_publicada"])
+        else:
+            d, a = datos["alerta"], meta["alerta"]
+            st.write(MX["alerta_definicion"].format(seca=f"{a['umbral_seca']:.0f}", humeda=f"{a['umbral_humeda']:.0f}",
+                                                    k=a["factor_k"]))
+            st.plotly_chart(figura_matriz(d["matriz"], MX["alerta_real"], MX["alerta_predicha"]), width="stretch",
+                            key="mx_alerta", config={"displayModeBar": False})
+            st.markdown("\n".join(f"- {t}" for t in frases_alerta(d)))
 
 
 def _control(p):
@@ -116,6 +266,8 @@ def render(servicio):
         st.markdown("\n".join(f"- {x}" for x in razones(meta, m, p)))
         _frente1(meta, m)
         _frente2(meta, m)
+        _comparacion(meta)
+        _confusion(meta)
         _alerta(meta, m)
         _control(p)
         _limites(servicio, meta, m)

@@ -34,9 +34,12 @@ CARTELES = {"Inicio": ["inicio", "atender_primero"], "Mapa y alertas": ["mapa_al
             "Qué hacer": ["que_hacer", "plan_por_estado", "senales_contexto"],
             "Indicadores": ["indicadores", "senales_contexto"], "Confianza del modelo": ["confianza"],
             "Por qué el modelo es aceptable": ["modelo_aceptable"], "Detalle técnico": ["dt_indicadores"],
-            "Datos y carga": ["datos_carga"], "Ayuda": ["ayuda"]}
+            "Datos y carga": ["datos_carga"], "Ayuda": ["ayuda"], "Resumen semanal y mensual": ["resumen"],
+            "Buscar municipio": ["buscar_municipio"], "Reportar un incidente": ["incidentes"]}
 LEYENDAS = {"Inicio": ["alertas_municipio"], "Mapa y alertas": ["alertas_municipio"], "Qué hacer": ["plan_estado"],
-            "Indicadores": ["indicadores"], "Confianza del modelo": ["confianza"], "Datos y carga": ["carga"]}
+            "Indicadores": ["indicadores"], "Confianza del modelo": ["confianza"], "Datos y carga": ["carga"],
+            "Resumen semanal y mensual": ["resumen"], "Buscar municipio": ["alertas_municipio", "riesgo_f2"],
+            "Reportar un incidente": ["incidentes"]}
 SECCIONES = ["Indicadores", "Proyección", "Riesgo de fuego", "Contexto", "Control del modelo"]
 fallas = []
 
@@ -91,7 +94,9 @@ def enlaces(at):
 MARCA = {"Inicio": "Los dos pronósticos", "Mapa y alertas": "Mapa y alertas", "Qué hacer": "Plan por estado",
          "Indicadores": "De dónde salen los umbrales", "Confianza del modelo": "Qué tan grave es el riesgo",
          "Datos y carga": "Datos y carga", "Ayuda": "¿Qué son los dos pronósticos?", "Detalle técnico": "Detalle técnico",
-         "Por qué el modelo es aceptable": "Por qué estos valores son aceptables"}
+         "Por qué el modelo es aceptable": "Por qué estos valores son aceptables",
+         "Resumen semanal y mensual": "Cuadro por periodo", "Buscar municipio": "Buscar municipio",
+         "Reportar un incidente": "Es una demostración"}
 
 
 def recorrer(escenario):

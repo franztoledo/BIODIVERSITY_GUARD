@@ -438,3 +438,40 @@ def info_base() -> dict:
         "ultima_ingesta": {"fecha": "2026-11-12 12:50:15", "estado": "aceptada", "semana": SEMANA_EJEMPLO},
         "version_modelo": _META["version_modelos"],
     }
+
+
+# ---------------------------------------------------------------- resumen, municipio e incidentes (sin base: vacío)
+def resumen_semanas() -> pd.DataFrame:
+    filas = []
+    for s in semanas_disponibles():
+        r = resumen_ejecutivo(s)
+        filas.append(dict(semana=s, n_alertas=r["n_alertas"], n_urgentes=r["n_urgentes"],
+                          n_atencion=r.get("n_atencion", r["n_alertas"] - r["n_urgentes"]), focos_7d=r["focos_7d_total"],
+                          deter_ha=r["deforestacion"]["valor"], estado_general=r["estado_general"]))
+    return pd.DataFrame(filas, columns=["semana", "n_alertas", "n_urgentes", "n_atencion", "focos_7d", "deter_ha",
+                                        "estado_general"])
+
+
+def historial_municipio(municipio, uf) -> pd.DataFrame:
+    return pd.DataFrame(columns=["semana", "focos_7d", "focos_30d", "nivel", "es_alerta", "clase_riesgo"])
+
+
+def tipos_incidente() -> list[str]:
+    return []
+
+
+def registrar_incidente(municipio, uf, tipo, nota="", semana_referencia=None) -> dict:
+    return dict(ok=False, mensaje="El servicio de ejemplo no guarda avisos.", id=None)
+
+
+def listar_incidentes(estado=None, limite=100, municipio=None, uf=None) -> pd.DataFrame:
+    return pd.DataFrame(columns=["id", "creado_en", "municipio_norm", "municipio", "uf", "tipo", "nota", "estado",
+                                 "atendido_en", "semana_referencia"])
+
+
+def marcar_atendido(id) -> dict:  # noqa: A002
+    return dict(ok=False, mensaje="El servicio de ejemplo no guarda avisos.")
+
+
+def contar_incidentes_abiertos() -> int:
+    return 0
