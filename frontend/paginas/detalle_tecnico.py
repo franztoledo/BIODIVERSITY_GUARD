@@ -9,6 +9,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+import estilos as E
 import textos as T
 from paginas.que_hacer import semana_actual
 
@@ -21,7 +22,7 @@ TEXTO = X["colores"]
 COLOR_E = {"verde": VERDE, "ambar": AMBAR, "rojo": ROJO, "sin_dato": GRIS}
 # Rojo solo para Muy elevado y Crítico; el resto en tonos neutros
 COLOR_NIVEL = {"Sin focos": "#E5E7EB", "Habitual": "#B8C4D0", "Elevado": "#5B7A99", "Muy elevado": ROJO}
-COLOR_CLASE = {"Bajo": "#D6DEE6", "Moderado": "#9DB7CF", "Alto": "#4F7399", "Crítico": ROJO, "Sin dato": "#E5E7EB"}
+COLOR_CLASE = E.MAPA_CLASES  # una sola fuente para los colores del riesgo de fuego
 ORDEN_CLASE = ["Bajo", "Moderado", "Alto", "Crítico", "Sin dato"]
 ORDEN_NIVEL = ["Sin focos", "Habitual", "Elevado", "Muy elevado"]
 ESTADO_COLOR = {"estable": VERDE, "vigilancia": AMBAR, "reentrenar": ROJO, "sin_dato": GRIS}
@@ -151,7 +152,8 @@ def p_panel(SV, SEM, V, EST):
     cols = ["Prioridad", "Municipio", "Estado", "Nivel de focos", "Focos 7 d", "Focos 30 d", "Clase de riesgo", "Prob. crítico"]
 
     def pinta(v):
-        return f"color:{ROJO};font-weight:700" if v in ("Muy elevado", "Crítico") else ""
+        color = ROJO if v == "Muy elevado" else E.MAPA_CLASES["Crítico"] if v == "Crítico" else None
+        return f"color:{color};font-weight:700" if color else ""
     st.dataframe(t[cols].style.map(pinta, subset=["Nivel de focos", "Clase de riesgo"])
                  .format({"Focos 7 d": "{:.1f}", "Focos 30 d": "{:.1f}", "Prob. crítico": "{:.0%}"}, na_rep=T.SIN_DATO),
                  hide_index=True, width="stretch", height=360)
@@ -222,17 +224,18 @@ def p_riesgo(SV, SEM, V, EST):
     c1, c2 = st.columns([1, 1])
     with c1:
         st.markdown(f"**{X['riesgo_distribucion']}**")
+        E.leyenda("riesgo_f2", conteos=d.clase_riesgo.value_counts().to_dict())
         g = d.groupby(["uf", "clase_riesgo"]).size().reset_index(name="Municipios")
         f = px.bar(g, x="uf", y="Municipios", color="clase_riesgo", color_discrete_map=COLOR_CLASE,
                    category_orders={"clase_riesgo": ORDEN_CLASE}, labels={"uf": "Estado", "clase_riesgo": "Clase"})
-        f.update_layout(height=380, margin=dict(t=10, b=10), legend=dict(orientation="h", y=1.12))
+        f.update_layout(height=380, margin=dict(t=10, b=10), showlegend=False)
         st.plotly_chart(f, width="stretch")
     with c2:
         st.markdown(f"**{X['riesgo_top']}**")
         t = x.dropna(subset=["prob_critico"]).sort_values("prob_critico", ascending=False).head(15)
         if not vacio(t, X["riesgo_sin_prob"]):
             f = px.bar(t.iloc[::-1], x="prob_critico", y=t.iloc[::-1].municipio_norm + " (" + t.iloc[::-1].uf + ")",
-                       labels={"prob_critico": "Prob. crítico", "y": ""}, color_discrete_sequence=[ROJO])
+                       labels={"prob_critico": "Prob. crítico", "y": ""}, color_discrete_sequence=[E.MAPA_CLASES["Crítico"]])
             f.update_layout(height=380, margin=dict(t=10, b=10), xaxis_tickformat=".0%")
             st.plotly_chart(f, width="stretch")
     if sd:
@@ -241,7 +244,7 @@ def p_riesgo(SV, SEM, V, EST):
     t = x.sort_values("prob_critico", ascending=False)[["municipio_norm", "uf", "clase_riesgo", "prob_bajo", "prob_moderado",
                                                        "prob_alto", "prob_critico"]]
     t.columns = ["Municipio", "Estado", "Clase", "Bajo", "Moderado", "Alto", "Crítico"]
-    pc = lambda v: f"color:{ROJO};font-weight:700" if v == "Crítico" else ""  # noqa: E731
+    pc = lambda v: f"color:{E.MAPA_CLASES['Crítico']};font-weight:700" if v == "Crítico" else ""  # noqa: E731
     st.dataframe(t.style.map(pc, subset=["Clase"]).format({c: "{:.0%}" for c in ["Bajo", "Moderado", "Alto", "Crítico"]}, na_rep=T.SIN_DATO),
                  hide_index=True, width="stretch", height=380)
 
@@ -351,4 +354,5 @@ def render(servicio):
     # selector y no pestañas: solo se calcula la sección visible y los mapas se dibujan con su ancho real
     nombres = X["secciones"]
     elegida = st.radio(X["seccion"], nombres, horizontal=True, key="c2_dt_seccion")
+    E.que_veo(dict(zip(nombres, ["dt_indicadores", "dt_proyeccion", "dt_riesgo", "dt_contexto", "dt_control"]))[elegida])
     dict(zip(nombres, [p_panel, p_proy, p_riesgo, p_ctx, p_ctrl]))[elegida](servicio, semana, ultima, estado)

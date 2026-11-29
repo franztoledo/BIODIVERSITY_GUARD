@@ -24,8 +24,8 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from backend import kpis as K  # noqa: E402
-from backend.base_datos import (COLUMNAS_PANEL, DIR_SIMULADO, RUTA_DB, TABLAS, conectar, ingestar_semana, mas7_sql, predecir_semana,  # noqa: E402
-                                url_postgres, validar_archivo)
+from backend.base_datos import (COLUMNAS_PANEL, DIR_SIMULADO, ENTERO, NO_NEGATIVAS, NO_NULAS, RANGOS, RUTA_DB, TABLAS, TEXTO,  # noqa: E402
+                                conectar, ingestar_semana, mas7_sql, predecir_semana, url_postgres, validar_archivo)
 from ia_models.pipeline import cargar_metadata  # noqa: E402
 
 PRECARGA_HASTA = "2026-08-31"  # ultima semana de 2026 ya ingestada en la base de demostracion; las siguientes se simulan o se suben
@@ -350,10 +350,50 @@ def _limpiar(ruta: Path):
         pass
 
 
+def especificacion_columnas() -> list[dict]:
+    """Lo que la revision exige a cada columna del CSV semanal, leido de las constantes del validador."""
+    def tipo(c):
+        return "fecha" if c == "semana" else "texto" if c in TEXTO else "entero" if c in ENTERO else "decimal"
+
+    return [dict(columna=c, tipo=tipo(c), minimo=RANGOS.get(c, (None, None))[0], maximo=RANGOS.get(c, (None, None))[1],
+                 no_negativa=c in NO_NEGATIVAS, sin_vacios=c in NO_NULAS or c == "semana") for c in COLUMNAS_PANEL]
+
+
+def _csv_de_semana(semana: str, filas: int | None = None) -> bytes:
+    d = _obs_semana(semana)[COLUMNAS_PANEL]
+    return (d if filas is None else d.head(filas)).to_csv(index=False).encode("utf-8")
+
+
+def plantilla_csv(filas: int = 3) -> tuple[str, bytes]:
+    """(nombre, CSV) con las columnas obligatorias y unas filas de ejemplo de la ultima semana guardada."""
+    return "plantilla_semana.csv", _csv_de_semana(ultima_semana(), filas)
+
+
+def semana_ejemplo() -> tuple[str, bytes]:
+    """(nombre, CSV) de una semana completa: el archivo simulado de la semana esperada y, si no existe, la ultima guardada."""
+    esperada = _mas7(ultima_semana())
+    ruta = Path(DIR_SIMULADO) / f"semana_{esperada}.csv"
+    if ruta.exists():
+        return ruta.name, ruta.read_bytes()
+    return f"semana_{ultima_semana()}_ya_guardada.csv", _csv_de_semana(ultima_semana())
+
+
+def _sin_filas(ruta: Path) -> bool:
+    """True si el archivo trae todas las columnas y ninguna fila de datos."""
+    try:
+        d = pd.read_csv(ruta, nrows=1)
+    except Exception:  # noqa: BLE001  el validador da el mensaje de archivo ilegible
+        return False
+    return d.empty and set(COLUMNAS_PANEL) <= set(d.columns)
+
+
 def validar_semana(archivo_bytes, nombre) -> dict:
     """Valida sin guardar nada. Mensajes con prefijo OK:, AVISO: o ERROR:."""
     ruta = _guardar_temp(archivo_bytes, nombre)
     try:
+        if _sin_filas(ruta):
+            return dict(ok=False, mensajes=["ERROR: El archivo no tiene filas de datos: solo trae los nombres de las columnas. "
+                                            "Llene una fila por municipio y vuelva a subirlo."])
         conn = _conn()
         try:
             df, semana, error = validar_archivo(conn, ruta)
@@ -484,6 +524,11 @@ def historial_ingestas() -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- estado
+def metadata_modelos() -> dict:
+    """Contenido de ia_models/modelos_metadata.json: metricas guardadas al entrenar (no se recalcula nada)."""
+    return cargar_metadata()
+
+
 def info_modelo() -> dict:
     m = cargar_metadata()
     return {"version": m["version_modelos"], "fecha_entrenamiento": m["fecha_entrenamiento"]}

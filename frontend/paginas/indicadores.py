@@ -111,9 +111,13 @@ def mostrar(sv, semana):
     try:
         fichas = P.fichas(sv)
         kpis = {k["id"]: k for k in sv.resumen_kpis(semana)}
+        E.que_veo("indicadores")
         for grupo, ids in T.GRUPOS:
             st.subheader(grupo)
             st.caption(T.IN["grupo_nota"][grupo])
+            if grupo == "Señales de contexto":
+                E.que_veo("senales_contexto")
+            E.leyenda("indicadores")
             E.tarjetas([_tarjeta(kpis[i], fichas[i]) for i in ids if i in kpis])
         if _DISENO in kpis:
             _diseno(kpis[_DISENO], fichas[_DISENO])

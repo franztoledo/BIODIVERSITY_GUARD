@@ -12,20 +12,11 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import estilos as E  # noqa: E402
 import paginas as P  # noqa: E402
+import perfiles as PF  # noqa: E402
+import textos as T  # noqa: E402
 from conexion import obtener_servicio  # noqa: E402
 
 st.set_page_config(page_title="BIODIVERSITY-GUARD-Predict", page_icon=":material/forest:", layout="wide")
-
-# (módulo en frontend/paginas, título, ícono, dirección en la URL)
-PAGINAS = [("inicio", "Inicio", ":material/home:", "inicio"),
-           ("mapa_alertas", "Mapa y alertas", ":material/map:", "mapa-alertas"),
-           ("que_hacer", "Qué hacer", ":material/checklist:", "que-hacer"),
-           ("indicadores", "Indicadores", ":material/table_chart:", "indicadores"),
-           ("confianza", "Confianza del modelo", ":material/verified:", "confianza"),
-           ("datos", "Datos y carga", ":material/upload_file:", "datos"),
-           ("ayuda", "Ayuda", ":material/help:", "ayuda")]
-PAGINAS_TECNICAS = [("detalle_tecnico", "Detalle técnico", ":material/build:", "detalle-tecnico")]
-
 
 @st.cache_resource(show_spinner="Preparando la base de datos...")
 def _iniciar():
@@ -53,10 +44,21 @@ def _pagina(modulo, titulo, icono, ruta):
     return st.Page(dibujar, title=titulo, icon=icono, url_path=ruta, default=modulo == "inicio")
 
 
+def _cambio_de_perfil():
+    st.session_state["perfil_cambiado"] = True
+
+
 E.aplicar()
-principales = {p[1]: _pagina(*p) for p in PAGINAS}
-tecnicas = {p[1]: _pagina(*p) for p in PAGINAS_TECNICAS}
-nav = st.navigation({"": list(principales.values()), "Para el equipo técnico": list(tecnicas.values())}, expanded=True)
+# Un solo st.Page por página: los perfiles que la comparten usan el mismo objeto. Todas quedan registradas para que sus
+# direcciones y botones funcionen; el menú lo dibuja la barra lateral solo con las del perfil elegido.
+paginas = {clave: _pagina(*datos) for clave, datos in PF.PAGINAS.items()}
+por_titulo = {PF.PAGINAS[c][1]: p for c, p in paginas.items()}
+nav = st.navigation(list(paginas.values()), position="hidden")
+
+# ------------------------------------------------------------ perfil elegido
+perfil = st.session_state.get(P.CLAVE_PERFIL)
+perfil = perfil if perfil in PF.PERFILES else PF.PERFIL_DEFECTO
+st.session_state[P.CLAVE_PERFIL] = perfil                    # conserva la elección al cambiar de página
 
 # ------------------------------------------------------------ semana elegida
 semanas = SV.semanas_disponibles()
@@ -73,8 +75,10 @@ else:
 st.session_state["ultima_vista"] = ultima
 
 destino = st.session_state.pop(P.CLAVE_PAGINA, None)          # una página pidió abrir otra, por su título
-if destino != nav.title and destino in {**principales, **tecnicas}:
-    st.switch_page({**principales, **tecnicas}[destino])
+if st.session_state.pop("perfil_cambiado", False):            # al cambiar de perfil se abre su página inicial
+    destino = PF.titulos(perfil)[0]
+if destino != nav.title and destino in por_titulo:
+    st.switch_page(por_titulo[destino])
 
 # ------------------------------------------------------------ barra lateral
 info = SV.info_base()
@@ -82,6 +86,12 @@ st.session_state["version_datos"] = f"{P.version_datos(info)}|{ultima}"
 
 with st.sidebar:
     st.markdown("### BIODIVERSITY-GUARD")
+    st.selectbox("Ver como", list(PF.PERFILES), key=P.CLAVE_PERFIL, on_change=_cambio_de_perfil)
+    st.caption(PF.PERFILES[perfil]["descripcion"])
+    for clave in PF.PERFILES[perfil]["paginas"]:
+        st.page_link(paginas[clave])
+    st.caption(T.LINEA_COLORES)
+    st.divider()
     st.markdown(f"**{E.semana_simple(st.session_state[P.CLAVE_SEMANA])}**")
     st.selectbox("Cambiar de semana", semanas[::-1], key=P.CLAVE_SEMANA,
                  format_func=lambda s: f"Desde el {s[8:10]}/{s[5:7]}/{s[:4]}")

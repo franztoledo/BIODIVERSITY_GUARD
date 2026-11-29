@@ -14,10 +14,13 @@ Para abrir otra página: st.session_state[CLAVE_PAGINA] = "<título de la págin
 import pandas as pd
 import streamlit as st
 
+import perfiles as PF
+
 # Claves de st.session_state
 CLAVE_SEMANA = "semana_sel"        # semana elegida (la usa el selector de la barra lateral)
 CLAVE_PENDIENTE = "semana_nueva"   # semana a la que hay que saltar en la siguiente ejecución
 CLAVE_PAGINA = "pagina"            # título de la página que hay que abrir en la siguiente ejecución
+CLAVE_PERFIL = "perfil_sel"        # perfil elegido en «Ver como»
 
 
 def ir_a_semana(semana: str):
@@ -28,6 +31,11 @@ def ir_a_semana(semana: str):
     st.session_state[CLAVE_PENDIENTE] = semana
     st.cache_data.clear()
     st.rerun()
+
+
+def en_menu(titulo: str) -> bool:
+    """True si el perfil elegido tiene esa página en su menú: los botones hacia otras páginas no se muestran."""
+    return titulo in PF.titulos(st.session_state.get(CLAVE_PERFIL, PF.PERFIL_DEFECTO))
 
 
 def version_datos(info: dict) -> str:

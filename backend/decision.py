@@ -21,8 +21,7 @@ from backend import kpis as K
 
 RUTA_ESTRATEGIAS = K.RAIZ / "docs" / "estrategias.json"
 TABLAS = ["municipios", "observaciones_semanales", "predicciones", "kpis_control", "modelos", "ingestas"]
-ESTADOS_UF = {"AC": "Acre", "AM": "Amazonas", "AP": "Amapá", "MA": "Maranhão", "MT": "Mato Grosso", "PA": "Pará",
-              "RO": "Rondônia", "RR": "Roraima", "TO": "Tocantins"}
+ESTADOS_UF = K.ESTADOS_UF  # definido en kpis.py, que tambien arma frases con el nombre del estado
 COLOR_NIVEL = {"Urgente": "rojo", "Atención": "ambar", "Normal": "verde", "Sin focos": "verde", "Sin dato": "sin_dato"}
 PALABRA_ESTADO = {"verde": "Normal", "ambar": "Atención", "rojo": "Urgente", "sin_dato": "Sin dato"}
 ORDEN_ESTADO = {"sin_dato": 0, "verde": 1, "ambar": 2, "rojo": 3}

@@ -87,6 +87,7 @@ def _banner_hoy(servicio, semana, resumen, est):
 
 def _tabla_niveles(est):
     st.subheader(T.QH["tabla_titulo"])
+    E.que_veo("que_hacer")
     filas = []
     for clave, color in [("urgente", "rojo"), ("atencion", "ambar"), ("normal", "verde"), ("sin_focos", "sin_dato")]:
         e = est.get(clave)
@@ -100,11 +101,13 @@ def _tabla_niveles(est):
 
 def _plan(servicio, semana):
     st.subheader(T.QH["plan_titulo"])
+    E.que_veo("plan_por_estado")
     p = servicio.plan_por_estado(semana)
     if p is None or len(p) == 0:
         st.info(T.QH["plan_vacio"])
         return
     st.caption(T.QH["plan_nota"])
+    E.leyenda("plan_estado")
     filas = [[f"<b>{esc(r.estado_nombre)}</b> ({esc(r.uf)})", int(r.urgente), int(r.atencion), int(r.sin_alerta),
               insignia(r.estado) + " " + esc(r.accion_principal), esc(r.avisar_a)] for r in p.itertuples()]
     tabla([T.QH[k] for k in ("col_estado", "col_urgente", "col_atencion", "col_sin_alerta", "col_accion", "col_avisar")], filas)
@@ -126,6 +129,7 @@ def _senal(columna, titulo, estado, lectura, estrategia):
 def _senales(servicio, semana, est):
     st.subheader(T.QH["senales_titulo"])
     st.caption(T.QH["senales_nota"])
+    E.que_veo("senales_contexto")
     kpis = {k["id"]: k for k in servicio.resumen_kpis(semana)}
     columnas = st.columns(2)
     for col, titulo, kpi, clave in [(columnas[0], T.QH["deforestacion"], "deforestacion_deter", "deforestacion"),
