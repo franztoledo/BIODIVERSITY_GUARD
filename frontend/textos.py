@@ -12,6 +12,95 @@ PAGINA_INDICADORES = "Indicadores"
 PAGINA_TRAS_VER_ALERTAS = PAGINA_MAPA
 PAGINA_TRAS_QUE_HACER = PAGINA_QUE_HACER
 
+# ---------------------------------------------------------------- cartel «Qué estoy viendo»
+# clave -> (qué mide, para qué sirve, qué hacer con esto); un texto suelto es la versión de una línea (Detalle técnico)
+QUE_VEO_ROTULOS = ("Qué mide", "Para qué sirve", "Qué hacer con esto")
+QUE_VEO_UNA = "Qué estoy viendo"
+QUE_VEO = {
+    "inicio": ("La situación general del fuego en la semana.",
+               "Saber en pocos segundos si hay que actuar.",
+               "Mire el semáforo y empiece por la lista «Atender primero»."),
+    "mapa_alertas": ("La urgencia de enviar gente esta semana; solo se marcan los municipios con alerta.",
+                     "Decidir y priorizar la acción de hoy.",
+                     "Atienda primero los rojos."),
+    "mapa_focos_f1": ("Cuántos focos de calor se esperan en 7 días en cada municipio.",
+                      "Ver dónde se concentrará el fuego.",
+                      "Úselo para repartir brigadas entre zonas."),
+    "mapa_riesgo_f2": ("Qué tan favorables son las condiciones para que haya un fuego grave.",
+                       "Ver el panorama y planear la prevención.",
+                       "No dice a dónde enviar gente: para eso use el modo Alertas."),
+    "atender_primero": ("Los municipios ordenados por prioridad de atención esta semana.",
+                        "Saber por cuál empezar y por qué.",
+                        "Siga el orden de la lista y confirme en terreno antes de movilizar equipos."),
+    "que_hacer": ("Las acciones recomendadas según el nivel de cada municipio.",
+                  "Saber qué hacer hoy, qué hacer en la semana y quién lo hace.",
+                  "Busque el nivel del municipio y reparta las tareas."),
+    "plan_por_estado": ("Cuántos municipios de cada estado están urgentes, en atención o sin alerta.",
+                        "Repartir el trabajo por estado.",
+                        "Empiece por los estados de arriba y avise a quien indica la última columna."),
+    "indicadores": ("Cada indicador de la semana frente a su límite.",
+                    "Ver qué está fuera de lo habitual y por qué existe ese límite.",
+                    "Siga la acción sugerida de los indicadores en rojo y vigile los de color ámbar."),
+    "senales_contexto": ("Datos observados que acompañan la semana, como deforestación, humo o riesgo del INPE.",
+                         "Entender el contexto; no cambian la lista de alertas.",
+                         "Si alguno está en rojo o ámbar, avise al área correspondiente."),
+    "confianza": ("Cuánto se ha equivocado el pronóstico en las semanas que ya tienen dato real.",
+                  "Saber si se puede confiar en las alertas de esta semana.",
+                  "Si no está al día, confirme más en terreno y avise al equipo técnico."),
+    "datos_carga": ("El archivo semanal que alimenta el sistema y el historial de cargas.",
+                    "Incorporar la semana nueva y calcular sus alertas.",
+                    "Descargue la plantilla, revise el archivo y guárdelo solo si pasa la revisión."),
+    "modelo_aceptable": ("El error y los aciertos de los modelos frente a datos que no usaron para aprender.",
+                         "Justificar por qué se pueden usar como apoyo y cuáles son sus límites.",
+                         "Revise las cifras y los límites antes de presentar o decidir cambios al modelo."),
+    "ayuda": ("Las explicaciones, el glosario y los límites del sistema.",
+              "Resolver dudas sobre lo que muestran las otras páginas.",
+              "Busque su pregunta y revise los límites antes de actuar."),
+    "dt_indicadores": "los indicadores con su nombre técnico, su ficha de sustento y los municipios en alerta.",
+    "dt_proyeccion": "los focos pronosticados por estado y municipio, y cómo se comparan con lo real.",
+    "dt_riesgo": "la clase de riesgo de fuego por estado y los municipios con más probabilidad de clase Crítico.",
+    "dt_contexto": "el riesgo del INPE, el humo (PM2.5) y la deforestación por estado; no entran en las alertas.",
+    "dt_control": "el error y los aciertos del modelo semana a semana frente a sus límites de control.",
+}
+
+# ---------------------------------------------------------------- leyendas por contexto
+# El color significa cosas distintas en cada vista. "color" es un nombre que estilos.COLORES_LEYENDA traduce a un valor.
+FRASE_RIESGO_ALERTA = "Riesgo no es lo mismo que alerta: un municipio puede tener riesgo Crítico y no estar en alerta esta semana."
+LINEA_COLORES = "Rojo: actuar. Ámbar: vigilar. Verde: normal. Cada vista explica qué se está midiendo."
+LEYENDAS = {
+    "alertas_municipio": {"entradas": [
+        {"color": "mapa_urgente", "texto": "Urgente: actuar hoy", "tam": 19, "forma": "borde"},
+        {"color": "mapa_atencion", "texto": "Atención: vigilar a diario"},
+        {"color": "mapa_resto", "texto": "Sin alerta", "tam": 9}]},
+    "focos_f1": {
+        "escala": ("Menos focos esperados: {valor}", "Más focos esperados: {valor}"),
+        "entradas": [{"color": "sin_focos", "texto": "Sin focos", "tam": 9}],
+        "nota": "Focos de calor esperados en 7 días por municipio esta semana. El color y el tamaño crecen con la cantidad."},
+    "riesgo_f2": {
+        "entradas": [{"color": "Bajo", "texto": "Bajo"}, {"color": "Moderado", "texto": "Moderado"},
+                     {"color": "Alto", "texto": "Alto"}, {"color": "Crítico", "texto": "Crítico"},
+                     {"color": "Sin dato", "texto": "Sin dato", "si_hay": True}],
+        "nota": FRASE_RIESGO_ALERTA},
+    "plan_estado": {"entradas": [
+        {"color": "rojo", "texto": "Urgente: hay al menos un municipio urgente", "forma": "cuadro"},
+        {"color": "ambar", "texto": "Atención: hay municipios en alerta, ninguno urgente", "forma": "cuadro"},
+        {"color": "verde", "texto": "Normal: rutina semanal", "forma": "cuadro"},
+        {"color": "gris", "texto": "Sin alerta: municipios que no están en alerta", "forma": "cuadro"}]},
+    "indicadores": {"entradas": [
+        {"color": "rojo", "texto": "Rojo: fuera del límite, acción necesaria", "forma": "cuadro"},
+        {"color": "ambar", "texto": "Ámbar: cerca del límite, vigilar", "forma": "cuadro"},
+        {"color": "verde", "texto": "Verde: dentro de lo habitual", "forma": "cuadro"},
+        {"color": "gris", "texto": "Dato de diseño: no se mide", "forma": "cuadro"}]},
+    "confianza": {
+        "entradas": [{"color": "verde", "texto": "Dentro de lo aceptado para el modelo", "forma": "cuadro"},
+                     {"color": "rojo", "texto": "Fuera de lo aceptado para el modelo", "forma": "cuadro"}],
+        "nota": "En las últimas 8 semanas, ámbar significa Vigilar y rojo, Actualizar el modelo."},
+    "carga": {"entradas": [
+        {"color": "verde", "texto": "Aceptado: pasa la revisión", "forma": "cuadro"},
+        {"color": "ambar", "texto": "Aviso: se puede guardar, pero conviene mirarlo", "forma": "cuadro"},
+        {"color": "rojo", "texto": "Rechazado: no se guarda nada", "forma": "cuadro"}]},
+}
+
 # ---------------------------------------------------------------- los dos pronósticos
 FRENTE1 = "Cuántos focos esperamos (Frente 1)"
 FRENTE2 = "Qué tan grave es el riesgo (Frente 2)"
@@ -169,12 +258,39 @@ DC = {
     "sin_carga": "sin cargas",
     "base_detalle": "Registros por tabla",
     "base_error": "No se pudo leer el estado de la base de datos.",
-    "esperada": "Semana esperada: {semana} (lunes {iso}).",
     "paso1": "1. Subir el archivo de la semana",
-    "instrucciones": "Un archivo CSV con una sola semana y todos los municipios. Primero se revisa; nada se guarda todavía.",
-    "descargar": "Descargar semana de ejemplo",
-    "descargar_ayuda": "Es la próxima semana. Súbala tal cual, o borre una columna para ver un rechazo.",
-    "sin_ejemplo": "No quedan más semanas de ejemplo para descargar.",
+    "instrucciones": "Se espera un archivo CSV con una sola semana, de lunes a domingo, con {municipios} municipios: la {semana} "
+                     "(lunes {iso}), la siguiente a la última guardada. Primero se revisa; nada se guarda todavía.",
+    "plantilla": "Descargar plantilla (CSV vacío con las columnas y 3 filas de ejemplo)",
+    "plantilla_ayuda": "Las 3 filas son de la última semana guardada: reemplácelas por sus datos.",
+    "descargar": "Descargar semana de ejemplo completa",
+    "descargar_ayuda": "Es la semana esperada. Súbala tal cual, o borre una columna para ver un rechazo.",
+    "descargar_pasada": "No hay un archivo para la semana esperada: este ejemplo es la última semana ya guardada y sirve solo "
+                        "para ver el formato.",
+    "sin_ejemplo": "El servicio en uso no ofrece archivos de ejemplo.",
+    "columnas_titulo": "Qué debe tener cada columna",
+    "columnas": ["Columna", "Qué significa", "Tipo", "Rango válido", "Obligatoria"],
+    "columnas_nota": "Los significados salen del diccionario de variables del informe del proyecto. Donde el diccionario no "
+                     "describe la columna dice «Sin descripción».",
+    "sin_descripcion": "Sin descripción",
+    "tipos": {"fecha": "Fecha (AAAA-MM-DD)", "texto": "Texto", "entero": "Número entero", "decimal": "Número"},
+    "rango_entre": "De {minimo} a {maximo}",
+    "rango_no_negativo": "0 o más",
+    "rango_libre": "Sin límite en la revisión",
+    "rango_columna": {"semana": "Un lunes", "municipio_norm": "Un municipio ya registrado",
+                      "uf": "El estado de ese municipio"},
+    "obligatoria_llena": "Sí, sin vacíos",
+    "obligatoria_vacia": "Sí, puede ir vacía",
+    "reglas_titulo": "Reglas del archivo",
+    "reglas": [
+        "Una sola semana, escrita con la fecha de su lunes.",
+        "La semana siguiente a la última guardada.",
+        "Una fila por municipio, sin duplicados.",
+        "Los {municipios} municipios completos.",
+        "Sin vacíos en las columnas que no los admiten.",
+        "Valores dentro del rango válido.",
+    ],
+    "revision_titulo": "Cómo leer la revisión del archivo",
     "subir": "Archivo CSV de la semana",
     "paso2": "2. Revisión del archivo",
     "chequeos": {"columnas": "Columnas completas", "semana": "Semana correcta", "numeros": "Datos válidos",
@@ -220,6 +336,31 @@ DC = {
     "rechazada": "Rechazada",
     "inicial": "Carga inicial",
     "solo_revision": "Solo revisión, en esta sesión: {motivo}",
+}
+
+# Significado de cada columna del CSV semanal, tomado del diccionario de variables del informe (docs/TP_..., tablas 4, 5 y 14).
+# Una columna que el diccionario no describe no se inventa: se muestra como "Sin descripción".
+DICCIONARIO = {
+    "semana": "Semana calendario (lunes de esa semana).",
+    "municipio_norm": "Municipio (clave de cruce entre fuentes).",
+    "uf": "Estado brasileño (abreviatura).",
+    "lat": "Centroide geográfico del municipio (latitud).",
+    "lon": "Centroide geográfico del municipio (longitud).",
+    "num_incendios": "Focos de calor detectados esa semana en ese municipio.",
+    "frp_total": "Intensidad energética total de esos focos.",
+    "frp_promedio": "Intensidad energética promedio de los focos de la semana.",
+    "precipitacion_promedio": "Lluvia promedio (mm) de la semana.",
+    "dias_sin_lluvia_promedio": "Días consecutivos sin lluvia, promedio de la semana.",
+    "riesgo_fuego_promedio": "Índice de riesgo de incendio promedio de la semana.",
+    "pm10_reanalise": "Material particulado (PM10) promedio de la semana.",
+    "pm2_5_reanalise": "Material particulado fino promedio de la semana.",
+    "o3_reanalise": "Concentración promedio de ozono.",
+    "no2_reanalise": "Concentración promedio de dióxido de nitrógeno.",
+    "co_reanalise": "Concentración promedio de monóxido de carbono.",
+    "so2_reanalise": "Concentración promedio de dióxido de azufre.",
+    "T2M": "Temperatura del aire promedio (°C) de la semana.",
+    "RH2M": "Humedad relativa promedio (%) de la semana.",
+    "WS2M": "Velocidad del viento promedio (m/s) de la semana.",
 }
 
 # ---------------------------------------------------------------- Detalle técnico
@@ -273,6 +414,67 @@ DT = {
     "ctrl_tabla": "Ver tabla de control",
 }
 
+# ---------------------------------------------------------------- Por qué el modelo es aceptable
+MA = {
+    "titulo": "Por qué el modelo es aceptable",
+    "razones_titulo": "Por qué estos valores son aceptables",
+    "razon_no_visto": "Las cifras de {periodo} son de un año que los modelos no usaron para aprender: el entrenamiento terminó "
+                      "el {hasta}.",
+    "razon_error": "El error a 7 días en {periodo} fue de {prueba} focos por municipio, frente a {validacion} en la validación: "
+                   "{juicio}.",
+    "no_empeora": "no empeora con datos nuevos, aunque el error también depende de cuánto fuego hubo en cada periodo",
+    "empeora": "empeora con datos nuevos y conviene vigilarlo",
+    "razon_control": "En {periodo}, el error móvil superó su límite en {fuera} de {total} semanas; las alertas acertadas "
+                     "({recall}) y las falsas alarmas ({fa}) quedaron {juicio}.",
+    "dentro": "dentro de los límites de control",
+    "fuera": "fuera de algún límite de control",
+    "razon_riesgo": "La clasificación de riesgo obtuvo F1 macro {prueba} en {periodo} y {validacion} en la validación: {juicio}.",
+    "se_sostiene": "se sostiene con datos nuevos",
+    "baja": "baja con datos nuevos",
+    "col_medida": "Medida",
+    "col_validacion": "Validación",
+    "col_prueba": "Prueba {periodo}",
+    "f1_horizonte": "Pronóstico",
+    "f1_validacion": "Error medio en validación (focos)",
+    "f1_frase": "A {dias} días, en promedio el modelo se equivoca en {validacion} focos por municipio en la validación y en "
+                "{prueba} focos por municipio en {periodo}.",
+    "f1_sin_referencia": "El archivo de métricas de los modelos no guarda el error de un modelo de referencia, así que aquí no "
+                         "se compara. La comparación con una referencia está en la regla de alerta.",
+    "f2_intro": "Modelo {algoritmo}. Las dos medidas van de 0 a 1 y más alto es mejor.",
+    "f2_f1": "F1 macro (acierto dando el mismo peso a las cuatro clases)",
+    "f2_recall": "Recall de la clase Crítico (de los casos críticos, cuántos reconoce)",
+    "f2_nota": "El recall de la clase Crítico cambia mucho entre las pruebas de validación (desviación {desv}). El riesgo no "
+               "decide las alertas.",
+    "alerta_titulo": "Alerta: regla actual frente a una referencia",
+    "alerta_regla": "Un municipio entra en alerta si {k} por los focos pronosticados supera el umbral de la temporada ({seca} "
+                    "focos en la seca, {humeda} en la húmeda). La referencia es repetir lo observado la semana anterior "
+                    "(persistencia).",
+    "alerta_recall": "Alertas acertadas (recall)",
+    "alerta_precision": "Alertas que se confirman (precisión)",
+    "alerta_fa": "Falsas alarmas",
+    "alerta_modelo_val": "Modelo, validación",
+    "alerta_ref_val": "Referencia, validación",
+    "alerta_modelo": "Modelo, {periodo}",
+    "alerta_ref": "Referencia, {periodo}",
+    "alerta_comparacion": "En {periodo}, frente a la referencia, el modelo detectó {recall} municipios con fuego y dio {fa} "
+                          "falsas alarmas ({modelo} por semana contra {referencia}).",
+    "mas": "más",
+    "menos": "menos",
+    "control_titulo": "Control del modelo",
+    "control_limite": "Límite aceptado",
+    "control_ventana": "Se mide con las últimas",
+    "control_mae": "Error medio móvil",
+    "control_recall": "Alertas acertadas",
+    "control_fa": "Falsas alarmas",
+    "control_regla": "**Regla: si el error o las alertas acertadas quedan dos semanas seguidas fuera, reentrenar.** Las falsas "
+                     "alarmas fuera de límite ponen el modelo en Vigilar.",
+    "limites_titulo": "Límites del modelo",
+    "limite_falsas": "En {periodo} hubo en promedio {fa} falsas alarmas por semana, y cerca de {perdidas} de cada 10 municipios "
+                     "con fuego muy alto no recibieron alerta.",
+    "etica_titulo": "Recomendaciones éticas",
+    "error": "No se pudieron leer las métricas de los modelos.",
+}
+
 # ---------------------------------------------------------------- Ayuda
 AY = {
     "titulo": "Ayuda",
@@ -297,7 +499,14 @@ AY = {
         ("Deforestación reciente (satélite DETER)", "Área que el satélite ya vio deforestada.", "DETER"),
     ],
     "colores_titulo": "Cómo leer los colores",
-    "colores_nota": "Cada color va siempre con su palabra. El rojo se usa solo para lo urgente o crítico.",
+    "colores_nota": "Cada color va siempre con su palabra. El rojo se usa solo para lo urgente o fuera de lo aceptado. El riesgo "
+                    "de fuego tiene su propia escala, de naranja claro (Bajo) a púrpura (Crítico).",
+    "preguntas_titulo": "Preguntas frecuentes",
+    "criticos_pregunta": "¿Por qué hay más municipios críticos que urgentes?",
+    "criticos": "El riesgo de fuego describe las condiciones: qué tan fácil sería que el fuego prenda y avance. La alerta mide "
+                "si el fuego previsto para la semana sale de lo habitual de la temporada, y la lista se atiende hasta donde "
+                "alcanza la capacidad de respuesta. Por eso puede haber muchos municipios en riesgo Crítico y menos urgentes.",
+    "criticos_ejemplo": "Ejemplo de la semana elegida: {municipio} ({uf}) es Urgente con riesgo {clase}.",
     "col_color": "Color",
     "col_hacer": "Qué hacer",
     "colores": [

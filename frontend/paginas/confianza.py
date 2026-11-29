@@ -96,11 +96,13 @@ def render(servicio):
         evaluada = c.get("semana_evaluada")
         sobre = T.semana_larga(semana)
         detalle = c["mensaje"] + (" " + T.CM["evaluado"].format(semana=T.semana_corta(evaluada).lower()) if evaluada else "")
+        E.que_veo("confianza")
         banner(estado, sobre, c.get("titulo") or T.CM["estados"][estado], detalle)
 
         st.subheader(T.FRENTE1)
         st.write(T.CM["f1_prueba"].format(periodo=m["periodo"], e7=f"{m['error_7d']:.1f}", e30=f"{m['error_30d']:.1f}"))
         st.caption(T.CM["f1_control"] + " " + T.CM["ventanas"].format(alertas=p["ventana_alertas"], error=p["ventana_error"]))
+        E.leyenda("confianza")
         for i in c["indicadores"]:
             _indicador(i, p)
         st.subheader(T.CM["historial_titulo"])

@@ -18,6 +18,8 @@ RUTA_META = RAIZ / "ia_models" / "modelos_metadata.json"
 RUTA_FICHAS = RAIZ / "docs" / "fichas_kpi.json"
 
 NIVELES = ["Sin focos", "Habitual", "Elevado", "Muy elevado"]
+ESTADOS_UF = {"AC": "Acre", "AM": "Amazonas", "AP": "Amapá", "MA": "Maranhão", "MT": "Mato Grosso", "PA": "Pará",
+              "RO": "Rondônia", "RR": "Roraima", "TO": "Tocantins"}
 HORIZONTE_DIAS = 7  # el modelo de focos predice la semana siguiente
 VENTANA_INTERANUAL = 4  # semanas
 BASE_MINIMA_INTERANUAL = 20  # focos mínimos del periodo anterior para calcular una variación (evita razones sin sentido)
@@ -255,7 +257,7 @@ def kpis_resultado(obs_semana, pred_semana, obs_historico, semana):
         peor = v.loc[v.variacion_pct.idxmax()]
         por_estado = {r.uf: (None if pd.isna(r.variacion_pct) else round(float(r.variacion_pct), 1)) for r in t.itertuples()}
         out.append(_kpi("variacion_interanual", n3, peor.variacion_pct, "%", INTERANUAL_AMBAR_PCT, ref, base3,
-                        f"El estado con más aumento es {peor.uf}: {peor.variacion_pct:+.0f} % frente al mismo periodo del año anterior.",
+                        f"El estado con más aumento es {ESTADOS_UF.get(peor.uf, peor.uf)}: {peor.variacion_pct:+.0f} % frente al mismo periodo del año anterior.",
                         por_estado=por_estado))
 
     # 4. anticipación
@@ -276,7 +278,7 @@ def kpis_resultado(obs_semana, pred_semana, obs_historico, semana):
     else:
         e = r5.groupby("uf")["v"].mean()
         out.append(_kpi("riesgo_fuego_inpe", n5, e.max(), "índice 0 a 1", cortes[1], cortes[2], base5,
-                        f"El estado con mayor riesgo de fuego promedio es {e.idxmax()} ({e.max():.2f}); el INPE lo calcula con el clima.",
+                        f"El estado con mayor riesgo de fuego promedio es {ESTADOS_UF.get(e.idxmax(), e.idxmax())} ({e.max():.2f}); el INPE lo calcula con el clima.",
                         estricto=True, por_estado={k: round(float(x), 3) for k, x in e.items()}, cortes_inpe=cortes))
 
     # 6. PM2.5
@@ -289,7 +291,7 @@ def kpis_resultado(obs_semana, pred_semana, obs_historico, semana):
     else:
         e = p6.groupby("uf")["v"].mean()
         out.append(_kpi("calidad_aire_pm25", n6, e.max(), "ug/m3", oms, conama, base6,
-                        f"El estado con peor aire es {e.idxmax()}: {e.max():.1f} ug/m3 de PM2.5 (la OMS recomienda hasta {oms}).",
+                        f"El estado con peor aire es {ESTADOS_UF.get(e.idxmax(), e.idxmax())}: {e.max():.1f} ug/m3 de PM2.5 (la OMS recomienda hasta {oms}).",
                         por_estado={k: round(float(x), 2) for k, x in e.items()}))
 
     # 7. DETER

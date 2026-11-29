@@ -9,6 +9,8 @@ from datetime import datetime
 import pandas as pd
 import streamlit as st
 
+import estilos as E
+import paginas as P
 import textos as T
 from conexion import semana_ejemplo
 from paginas.que_hacer import banner, esc, estilos, tabla
@@ -148,22 +150,62 @@ def _tarjeta_resultado():
         if cambio:
             st.warning(T.DC["cambio_modelo"].format(texto=cambio["texto"]))
     a, b, _ = st.columns([1, 1, 3])
-    a.button(T.DC["ver_alertas"], type="primary", width="stretch", key="c2_ver_alertas",
-             on_click=_ir, args=(T.PAGINA_TRAS_VER_ALERTAS, semana))
-    b.button(T.DC["que_hacer"], width="stretch", key="c2_que_hacer",
-             on_click=_ir, args=(T.PAGINA_TRAS_QUE_HACER, semana))
+    if P.en_menu(T.PAGINA_TRAS_VER_ALERTAS):
+        a.button(T.DC["ver_alertas"], type="primary", width="stretch", key="c2_ver_alertas",
+                 on_click=_ir, args=(T.PAGINA_TRAS_VER_ALERTAS, semana))
+    if P.en_menu(T.PAGINA_TRAS_QUE_HACER):
+        b.button(T.DC["que_hacer"], width="stretch", key="c2_que_hacer",
+                 on_click=_ir, args=(T.PAGINA_TRAS_QUE_HACER, semana))
+
+
+def _rango(c: dict) -> str:
+    if c["columna"] in T.DC["rango_columna"]:
+        return T.DC["rango_columna"][c["columna"]]
+    if c["minimo"] is not None:
+        return T.DC["rango_entre"].format(minimo=c["minimo"], maximo=c["maximo"])
+    return T.DC["rango_no_negativo" if c["no_negativa"] else "rango_libre"]
+
+
+def filas_columnas(especificacion: list[dict]) -> list[list[str]]:
+    """Una fila por columna del CSV: nombre, significado, tipo, rango válido y si es obligatoria."""
+    return [[c["columna"], T.DICCIONARIO.get(c["columna"], T.DC["sin_descripcion"]), T.DC["tipos"][c["tipo"]], _rango(c),
+             T.DC["obligatoria_llena" if c["sin_vacios"] else "obligatoria_vacia"]] for c in especificacion]
+
+
+def _guia(servicio, ultima):
+    """Antes del selector de archivo: qué se espera, plantilla, ejemplo, columnas y reglas."""
+    esperada = T.semana_siguiente(ultima)
+    municipios = (servicio.info_base().get("registros") or {}).get("municipios", T.SIN_DATO)
+    municipios = f"{municipios:,}" if isinstance(municipios, int) else municipios
+    st.write(T.DC["instrucciones"].format(municipios=municipios, iso=esperada,
+                                          semana=T.semana_larga(esperada).replace("Semana", "semana", 1)))
+    a, b = st.columns(2)
+    if hasattr(servicio, "plantilla_csv"):
+        nombre, contenido = servicio.plantilla_csv()
+        a.download_button(T.DC["plantilla"], contenido, file_name=nombre, mime="text/csv", help=T.DC["plantilla_ayuda"],
+                          key="c2_plantilla")
+    ej = semana_ejemplo(servicio)
+    if ej:
+        b.download_button(T.DC["descargar"], ej[1], file_name=ej[0], mime="text/csv", help=T.DC["descargar_ayuda"],
+                          key="c2_ejemplo")
+        if esperada not in ej[0]:
+            b.caption(T.DC["descargar_pasada"])
+    else:
+        b.caption(T.DC["sin_ejemplo"])
+    if hasattr(servicio, "especificacion_columnas"):
+        with st.expander(T.DC["columnas_titulo"], expanded=False):
+            st.caption(T.DC["columnas_nota"])
+            tabla(T.DC["columnas"], [[esc(x) for x in f] for f in filas_columnas(servicio.especificacion_columnas())])
+    st.markdown(f"**{T.DC['reglas_titulo']}**\n\n" + "\n".join(f"- {r.format(municipios=municipios)}" for r in T.DC["reglas"]))
 
 
 def _subir(servicio, ultima):
     st.subheader(T.DC["paso1"])
-    st.write(T.DC["instrucciones"])
-    ej = semana_ejemplo(servicio)
-    if ej:
-        st.download_button(T.DC["descargar"], ej[1], file_name=ej[0], mime="text/csv", help=T.DC["descargar_ayuda"])
-    else:
-        st.caption(T.DC["sin_ejemplo"])
+    _guia(servicio, ultima)
     serie = st.session_state.get(_SERIE, 0)
     archivo = st.file_uploader(T.DC["subir"], type=["csv"], key=f"c2_archivo_{serie}")
+    st.caption(T.DC["revision_titulo"])
+    E.leyenda("carga")
     if archivo is None:
         return
     contenido = archivo.getvalue()
@@ -240,11 +282,11 @@ def _historial(servicio):
 
 def render(servicio):
     estilos()
+    E.aplicar()
     st.header(T.DC["titulo"])
     _estado_base(servicio)
     ultima = servicio.ultima_semana()
-    esperada = T.semana_siguiente(ultima)
-    st.info(T.DC["esperada"].format(semana=T.semana_larga(esperada).removeprefix("Semana "), iso=esperada))
+    E.que_veo("datos_carga")
     _tarjeta_resultado()
     _subir(servicio, ultima)
     st.divider()

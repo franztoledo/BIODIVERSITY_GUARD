@@ -8,6 +8,8 @@ from html import escape
 
 import streamlit as st
 
+import textos as T
+
 # clave del servicio -> (palabra, color fuerte, fondo suave)
 # Los colores fuertes tienen contraste suficiente con texto blanco y sobre fondo blanco.
 ESTADOS = {
@@ -22,8 +24,15 @@ ORDEN_NIVELES = ["Urgente", "Atención", "Normal", "Sin focos", "Sin dato"]
 
 # Colores del mapa
 MAPA_URGENTE, MAPA_ATENCION, MAPA_RESTO, MAPA_BORDE = "#C8161D", "#F2A100", "#AEB6C0", "#4A0508"
-# Riesgo de fuego (Frente 2): tonos neutros que se oscurecen; rojo solo para Crítico
-MAPA_CLASES = {"Bajo": "#C9D8E6", "Moderado": "#7FA6C9", "Alto": "#2F5F8F", "Crítico": "#C8161D", "Sin dato": "#8C8C8C"}
+# Riesgo de fuego (Frente 2): escala naranja a púrpura, apta para daltonismo. Sin rojo (reservado para Urgente) ni verde.
+MAPA_CLASES = {"Bajo": "#FDE0A6", "Moderado": "#F4A259", "Alto": "#B5528A", "Crítico": "#4B2A7B", "Sin dato": "#8C8C8C"}
+# Focos esperados (Frente 1): de amarillo (menos) a marrón (más); gris = sin focos
+ESCALA_FOCOS = ["#FEE391", "#FEC44F", "#FE9929", "#EC7014", "#CC4C02", "#8C2D04", "#662506"]
+GRIS_SIN_FOCOS = "#AEB6C0"
+# Nombres de color que usa la tabla LEYENDAS de textos.py. Este es el único lugar donde se les da valor.
+COLORES_LEYENDA = {"mapa_urgente": MAPA_URGENTE, "mapa_atencion": MAPA_ATENCION, "mapa_resto": MAPA_RESTO,
+                   "rojo": ESTADOS["rojo"][1], "ambar": ESTADOS["ambar"][1], "verde": ESTADOS["verde"][1],
+                   "gris": ESTADOS["sin_dato"][1], "sin_focos": GRIS_SIN_FOCOS, **MAPA_CLASES}
 
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
          "noviembre", "diciembre"]
@@ -67,6 +76,11 @@ table.bg-tabla td.num {text-align: right; font-variant-numeric: tabular-nums;}
 table.bg-tabla tr.urgente td:first-child {border-left: 6px solid #B3141C;}
 .bg-leyenda {display: flex; flex-wrap: wrap; gap: 18px; font-size: 1rem; color: #111827; margin: 2px 0 6px 0;}
 .bg-leyenda i {display: inline-block; border-radius: 50%; margin-right: 6px; vertical-align: middle;}
+.bg-leyenda i.cuadro {border-radius: 3px;}
+.bg-leyenda .nota {flex-basis: 100%; font-size: 0.92rem; color: #374151;}
+.bg-leyenda .escala {display: inline-block; width: 190px; height: 13px; border-radius: 7px; margin: 0 8px; vertical-align: middle;}
+.bg-queveo {border: 1px solid #C7D2E0; border-radius: 8px; background: #F4F7FB; color: #111827; padding: 8px 14px;
+  margin: 4px 0 10px 0; font-size: 0.95rem; line-height: 1.45;}
 table.bg-tabla.compacta {font-size: 0.9rem;}
 </style>"""
 
@@ -102,13 +116,53 @@ def chip_nivel(nivel):
     return chip(ESTADO_DE_NIVEL.get(nivel, "sin_dato"), nivel)
 
 
-def punto(color, texto, tam=13, borde=""):
-    """Entrada de leyenda: un círculo dibujado con CSS y su texto."""
-    return f"<span><i style='width:{tam}px;height:{tam}px;background:{color};{borde}'></i>{escape(texto)}</span>"
+def chip_riesgo(clase):
+    """Clase de riesgo de fuego: Alto y Crítico llevan su color de la escala de riesgo; nunca el rojo de Urgente."""
+    if clase not in ("Alto", "Crítico"):
+        return escape(str(clase))
+    return f"<span class='bg-chip' style='--c:{MAPA_CLASES[clase]};--f:#FFFFFF'>{escape(clase)}</span>"
 
 
-def leyenda(entradas):
-    st.markdown("<div class='bg-leyenda'>" + "".join(entradas) + "</div>", unsafe_allow_html=True)
+def que_veo(clave):
+    """Cartel «Qué estoy viendo» arriba de un gráfico o una tabla. Los textos viven en textos.QUE_VEO."""
+    texto = T.QUE_VEO[clave]
+    if isinstance(texto, str):
+        lineas = f"<b>{T.QUE_VEO_UNA}:</b> {escape(texto)}"
+    else:
+        lineas = "<br>".join(f"<b>{rotulo}:</b> {escape(frase)}" for rotulo, frase in zip(T.QUE_VEO_ROTULOS, texto))
+    st.markdown(f"<div class='bg-queveo' data-queveo='{clave}'>{lineas}</div>", unsafe_allow_html=True)
+
+
+def _punto(color, texto, tam=13, forma=""):
+    borde = f"border:3px solid {MAPA_BORDE};" if forma == "borde" else ""
+    clase = " class='cuadro'" if forma == "cuadro" else ""
+    return f"<span><i{clase} style='width:{tam}px;height:{tam}px;background:{color};{borde}'></i>{escape(texto)}</span>"
+
+
+def leyenda(contexto, conteos=None, extremos=None):
+    """Leyenda propia de cada vista (textos.LEYENDAS), pegada a su gráfico o tabla.
+
+    conteos: {color de la entrada: cantidad} para mostrarla junto al texto. Una entrada "si_hay" solo sale con cantidad > 0.
+    extremos: (menor, mayor) de la escala continua, si la vista tiene una.
+    """
+    d = T.LEYENDAS[contexto]
+    partes = []
+    if d.get("escala") and extremos:
+        gradiente = ", ".join(ESCALA_FOCOS)
+        partes.append(f"<span>{escape(d['escala'][0].format(valor=numero(extremos[0], 1)))}"
+                      f"<span class='escala' style='background:linear-gradient(90deg, {gradiente})'></span>"
+                      f"{escape(d['escala'][1].format(valor=numero(extremos[1], 1)))}</span>")
+    for e in d["entradas"]:
+        color, texto = e["color"], e["texto"]
+        n = None if conteos is None else int(conteos.get(color, 0))
+        if e.get("si_hay") and not n:
+            continue
+        if n is not None:
+            texto = f"{texto}: {n:,}"
+        partes.append(_punto(COLORES_LEYENDA[color], texto, e.get("tam", 13), e.get("forma", "")))
+    if d.get("nota"):
+        partes.append(f"<span class='nota'>{escape(d['nota'])}</span>")
+    st.markdown(f"<div class='bg-leyenda' data-leyenda='{contexto}'>{''.join(partes)}</div>", unsafe_allow_html=True)
 
 
 def semaforo(estado, frase, titulo="Situación general"):

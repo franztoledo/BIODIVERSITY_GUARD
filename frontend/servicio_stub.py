@@ -425,6 +425,10 @@ def resumen_post_ingesta(semana=None) -> dict:
             "cambio_estado_modelo": None}
 
 
+def metadata_modelos() -> dict:
+    return _META
+
+
 def info_base() -> dict:
     return {
         "motor": "SQLite (ejemplo)",

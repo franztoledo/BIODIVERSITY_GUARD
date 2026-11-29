@@ -5,6 +5,9 @@ import estilos as E
 import paginas as P
 from paginas.inicio import AYUDA_MAPA, MODOS_MAPA, mapa
 
+# un cartel «Qué estoy viendo» por cada modo del mapa, en el mismo orden que MODOS_MAPA
+CARTELES = dict(zip(MODOS_MAPA, ["mapa_alertas", "mapa_focos_f1", "mapa_riesgo_f2"]))
+
 F1_7, F1_30, F2 = "Focos esperados en 7 días (Frente 1)", "Focos esperados en 30 días (Frente 1)", "Riesgo de fuego (Frente 2)"
 COLUMNAS = {"prioridad": "Orden de atención", "municipio": "Municipio", "uf": "Estado", "nivel": "Nivel",
             "focos_7d": F1_7, "clase_riesgo": F2, "accion": "Qué hacer", "por_que": "Por qué", "es_alerta": "Municipio en alerta",
@@ -19,6 +22,23 @@ def _para_leer(d):
     t["focos_7d"] = t["focos_7d"].round(1)
     t["focos_30d"] = t["focos_30d"].round(1)
     return t.rename(columns=COLUMNAS)
+
+
+def _resumen_zona(sv, semana, uf, municipios):
+    """Resumen del estado elegido: conteos y acción de plan_por_estado, focos del pronóstico de sus municipios."""
+    plan = sv.plan_por_estado(semana)
+    fila = plan[plan["uf"] == uf]
+    if fila.empty:
+        return
+    r = fila.iloc[0]
+    st.subheader(f"Resumen de la zona: {r['estado_nombre']}")
+    E.tarjetas([
+        E.tarjeta("Municipios en alerta", E.numero(r["n_alertas"]), None),
+        E.tarjeta("Urgentes", E.numero(r["urgente"]), None),
+        E.tarjeta("En atención", E.numero(r["atencion"]), None),
+        E.tarjeta("Focos de calor esperados en 7 días", E.numero(municipios["focos_7d"].sum()), None),
+    ])
+    st.markdown(f"**Acción principal:** {r['accion_principal']}  \n**A quién avisar:** {r['avisar_a']}")
 
 
 def mostrar(sv, semana):
@@ -45,7 +65,10 @@ def mostrar(sv, semana):
         f = f[f["es_alerta"]]
 
     modo = st.radio("Colorear por", MODOS_MAPA, horizontal=True, key="mapa_modo")
-    mapa(f, alto=620, centrar=uf != "Todos", modo=modo)
+    E.que_veo(CARTELES[modo])
+    mapa(f, alto=620, centrar=uf != "Todos", modo=modo, semana_completa=d)
+    if uf != "Todos":
+        _resumen_zona(sv, semana, uf, d[d["uf"] == uf])
 
     alertas = f[f["es_alerta"]]
     st.subheader(f"{len(f):,} municipios en la selección, {len(alertas):,} en alerta")

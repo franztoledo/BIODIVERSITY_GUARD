@@ -5,7 +5,7 @@ import estilos as E
 import paginas as P
 import textos as T
 from paginas.indicadores import cuadro
-from paginas.que_hacer import esc, estilos, insignia, tabla
+from paginas.que_hacer import esc, estilos, insignia, semana_actual, tabla
 
 
 def _pedir_indicadores():
@@ -23,23 +23,40 @@ def _semaforo(fichas):
     st.markdown(T.AY["semaforo_reglas"])
 
 
+def _preguntas(servicio):
+    """Preguntas frecuentes. El ejemplo sale de la semana elegida; Altamira va primero si cumple."""
+    st.subheader(T.AY["preguntas_titulo"])
+    st.markdown(f"**{T.AY['criticos_pregunta']}**")
+    texto = T.AY["criticos"]
+    top = servicio.top_prioridades(semana_actual(servicio), 50)
+    ejemplos = top[(top["nivel"] == "Urgente") & top["clase_riesgo"].isin(["Bajo", "Moderado"])]
+    if len(ejemplos):
+        altamira = ejemplos[ejemplos["municipio"] == "Altamira"]
+        r = (altamira if len(altamira) else ejemplos).iloc[0]
+        texto += " " + T.AY["criticos_ejemplo"].format(municipio=r["municipio"], uf=r["uf"], clase=r["clase_riesgo"])
+    st.write(texto)
+
+
 def render(servicio):
     estilos()
     E.aplicar()
     st.header(T.AY["titulo"])
+    E.que_veo("ayuda")
     fichas = P.fichas(servicio)
     p = servicio.parametros_control()
 
     st.subheader(T.AY["frentes_titulo"])
     st.markdown(T.AY["frentes"])
     st.write(T.COMBINAN)
+    _preguntas(servicio)
 
     _semaforo(fichas)
 
     st.subheader(T.IN["cuadro_titulo"])
     st.caption(T.IN["cuadro_nota"])
     cuadro(fichas, corta=True)
-    st.button(T.AY["umbrales_boton"], on_click=_pedir_indicadores, key="ay_indicadores")
+    if P.en_menu(T.PAGINA_INDICADORES):
+        st.button(T.AY["umbrales_boton"], on_click=_pedir_indicadores, key="ay_indicadores")
 
     st.subheader(T.AY["glosario_titulo"])
     tabla([T.AY["col_pantalla"], T.AY["col_significa"], T.AY["col_tecnico"]],
