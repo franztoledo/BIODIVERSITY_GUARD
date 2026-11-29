@@ -26,6 +26,7 @@ import pandas as pd  # noqa: E402
 from backend import kpis as K  # noqa: E402
 from backend.base_datos import (COLUMNAS_PANEL, DIR_SIMULADO, ENTERO, NO_NEGATIVAS, NO_NULAS, RANGOS, RUTA_DB, TABLAS, TEXTO,  # noqa: E402
                                 conectar, ingestar_semana, mas7_sql, predecir_semana, url_postgres, validar_archivo)
+from backend.base_datos import CANDADO_INCIDENTES, crear_tabla_incidentes  # noqa: E402
 from ia_models.pipeline import cargar_metadata  # noqa: E402
 
 PRECARGA_HASTA = "2026-08-31"  # ultima semana de 2026 ya ingestada en la base de demostracion; las siguientes se simulan o se suben
@@ -174,9 +175,27 @@ def _asegurar_base():
             crear_base_demo(alt)
 
 
+_PG_INCIDENTES: set = set()  # URL de PostgreSQL donde la tabla de incidentes ya se comprobó en este proceso
+
+
+def _asegurar_incidentes(conn):
+    """Crea la tabla de incidentes al conectar, sin migración manual. Un fallo aquí no detiene el resto del dashboard."""
+    if conn.motor == "postgres" and conn.url in _PG_INCIDENTES:
+        return
+    try:
+        crear_tabla_incidentes(conn)
+        if conn.motor == "postgres":
+            _PG_INCIDENTES.add(conn.url)
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        _progreso(f"No se pudo crear la tabla de incidentes: {type(e).__name__}")
+
+
 def _conn():
     _asegurar_base()
-    return conectar(url_postgres() or ruta_db())
+    c = conectar(url_postgres() or ruta_db())
+    _asegurar_incidentes(c)
+    return c
 
 
 def _q(sql, params=(), parse_dates=None) -> pd.DataFrame:
@@ -559,6 +578,142 @@ def salud() -> dict:
         c.close()
     base = "PostgreSQL" if url_postgres() else str(ruta_db())  # la URL de PostgreSQL nunca se expone
     return {"base": "ok", "ruta_base": base, "ultima_semana": ultima_semana(), "modelo": info_modelo()}
+
+
+# ---------------------------------------------------------------- resumen de todas las semanas y ficha de un municipio
+def resumen_semanas() -> pd.DataFrame:
+    """Una fila por semana guardada, con las mismas cifras que resumen_ejecutivo(semana), leyendo la base con dos consultas."""
+    from backend import decision as D
+
+    pred = _q("SELECT * FROM predicciones ORDER BY semana_base, municipio_norm, uf")
+    obs = _q("""SELECT semana, municipio_norm, uf, num_incendios, riesgo_fuego_promedio, pm2_5_reanalise, deter_area_ha
+                FROM observaciones_semanales WHERE semana IN (SELECT DISTINCT semana_base FROM predicciones)
+                ORDER BY semana, municipio_norm, uf""")
+    por_semana = {s: g.reset_index(drop=True) for s, g in obs.groupby("semana")}
+    filas = []
+    for s, p in pred.groupby("semana_base"):
+        p = p.reset_index(drop=True)
+        o = por_semana.get(s, obs.iloc[0:0])
+        t = K.tabla_alertas(p, o)
+        niveles = [D._nivel_cliente(bool(a), n) for a, n in zip(t["es_alerta"], t["nivel_focos"])]
+        n_alertas, n_urgentes = int(t["es_alerta"].astype(bool).sum()), niveles.count("Urgente")
+        kpis = {k["id"]: k for k in K.kpis_resultado(o, p, None, s)}
+        estado, _ = D._estado_general(kpis, n_urgentes)
+        deter = kpis["deforestacion_deter"]["valor"]
+        filas.append(dict(semana=s, n_alertas=n_alertas, n_urgentes=n_urgentes, n_atencion=n_alertas - n_urgentes,
+                          focos_7d=int(round(p["focos_7d"].sum())), deter_ha=None if deter is None else round(float(deter), 1),
+                          estado_general=estado))
+    return pd.DataFrame(filas, columns=["semana", "n_alertas", "n_urgentes", "n_atencion", "focos_7d", "deter_ha",
+                                        "estado_general"])
+
+
+COLUMNAS_HISTORIAL = ["semana", "focos_7d", "focos_30d", "nivel", "es_alerta", "clase_riesgo"]
+
+
+def historial_municipio(municipio, uf) -> pd.DataFrame:
+    """Semana a semana de un municipio (municipio = municipio_norm): focos esperados, nivel, alerta y clase de riesgo."""
+    from backend import decision as D
+
+    pred = _q("SELECT * FROM predicciones WHERE municipio_norm = ? AND uf = ? ORDER BY semana_base", (municipio, uf))
+    obs = _q("SELECT semana, municipio_norm, uf, num_incendios FROM observaciones_semanales WHERE municipio_norm = ? AND uf = ?",
+             (municipio, uf))
+    filas = []
+    for s, p in pred.groupby("semana_base"):
+        r = K.tabla_alertas(p.reset_index(drop=True), obs[obs.semana == s]).iloc[0]
+        filas.append(dict(semana=s, focos_7d=r["focos_7d"], focos_30d=r["focos_30d"],
+                          nivel=D._nivel_cliente(bool(r["es_alerta"]), r["nivel_focos"]), es_alerta=bool(r["es_alerta"]),
+                          clase_riesgo=r["clase_riesgo"] if pd.notna(r["clase_riesgo"]) else "Sin dato"))
+    return pd.DataFrame(filas, columns=COLUMNAS_HISTORIAL)
+
+
+# ---------------------------------------------------------------- incidentes (no cambian alertas, KPI ni predicciones)
+TIPOS_INCIDENTE = ["Foco de incendio confirmado", "Humo visible", "Deforestación observada", "Quema no autorizada", "Otro"]
+MAX_NOTA = 300
+MAX_ABIERTOS = 500  # la app es pública: tope de avisos sin atender
+COLUMNAS_INCIDENTES = ["id", "creado_en", "municipio_norm", "municipio", "uf", "tipo", "nota", "estado", "atendido_en",
+                       "semana_referencia"]
+
+
+def tipos_incidente() -> list[str]:
+    return list(TIPOS_INCIDENTE)
+
+
+def _limpiar_nota(nota) -> str:
+    """Sin caracteres de control ni saltos de línea. El texto se guarda tal cual; quien lo muestra debe escaparlo."""
+    texto = "".join(c if c.isprintable() else " " for c in str(nota or ""))
+    return " ".join(texto.split())
+
+
+def registrar_incidente(municipio, uf, tipo, nota="", semana_referencia=None) -> dict:
+    """Guarda un aviso. Devuelve dict(ok, mensaje, id). No se piden datos personales."""
+    def rechazo(mensaje):
+        return dict(ok=False, mensaje=mensaje, id=None)
+
+    if tipo not in TIPOS_INCIDENTE:
+        return rechazo("Elija un tipo de aviso de la lista.")
+    nota = _limpiar_nota(nota)
+    if len(nota) > MAX_NOTA:
+        return rechazo(f"La nota es demasiado larga: use hasta {MAX_NOTA} caracteres.")
+    with _BLOQUEO:
+        c = _conn()
+        try:
+            nombres = [r[0] for r in c.execute("SELECT municipio_norm FROM municipios WHERE uf = ?", (str(uf),)).fetchall()]
+            norm = next((n for n in nombres if n.casefold() == str(municipio).strip().casefold()), None)
+            if norm is None:
+                return rechazo("Ese municipio no está en la lista del sistema.")
+            semana = str(semana_referencia)[:10] if semana_referencia else c.execute(
+                "SELECT MAX(semana_base) FROM predicciones").fetchone()[0]
+            with c.transaccion():
+                if c.motor == "postgres":
+                    c.execute("SELECT pg_advisory_xact_lock(?)", (CANDADO_INCIDENTES,))
+                abiertos = c.execute("SELECT COUNT(*) FROM incidentes WHERE estado = 'abierto'").fetchone()[0]
+                if abiertos >= MAX_ABIERTOS:
+                    return rechazo(f"Ya hay {abiertos} avisos sin atender, que es el máximo permitido ({MAX_ABIERTOS}). "
+                                   "Marque como atendidos los que ya se revisaron y vuelva a intentar.")
+                nuevo = c.execute("INSERT INTO incidentes (creado_en, municipio_norm, uf, tipo, nota, estado, semana_referencia) "
+                                  "VALUES (?, ?, ?, ?, ?, 'abierto', ?) RETURNING id",
+                                  (time.strftime("%Y-%m-%d %H:%M:%S"), norm, str(uf), tipo, nota, semana)).fetchone()[0]
+        finally:
+            c.close()
+    return dict(ok=True, mensaje="Aviso guardado.", id=int(nuevo))
+
+
+def listar_incidentes(estado=None, limite=100, municipio=None, uf=None) -> pd.DataFrame:
+    """Avisos, del más reciente al más antiguo. limite=None trae todos."""
+    from backend.decision import _nombre
+
+    filtros, valores = [], []
+    for columna, valor in (("estado", estado), ("municipio_norm", municipio), ("uf", uf)):
+        if valor is not None:
+            filtros.append(f"{columna} = ?")
+            valores.append(valor)
+    sql = ("SELECT id, creado_en, municipio_norm, uf, tipo, nota, estado, atendido_en, semana_referencia FROM incidentes"
+           + (" WHERE " + " AND ".join(filtros) if filtros else "")
+           + (" ORDER BY atendido_en DESC, id DESC" if estado == "atendido" else " ORDER BY creado_en DESC, id DESC"))
+    if limite is not None:
+        sql += " LIMIT ?"
+        valores.append(int(limite))
+    d = _q(sql, tuple(valores))
+    d["municipio"] = [_nombre(m) for m in d["municipio_norm"]]
+    return d[COLUMNAS_INCIDENTES]
+
+
+def marcar_atendido(id) -> dict:  # noqa: A002  nombre pedido por el contrato
+    with _BLOQUEO:
+        c = _conn()
+        try:
+            with c.transaccion():
+                n = c.execute("UPDATE incidentes SET estado = 'atendido', atendido_en = ? WHERE id = ? AND estado = 'abierto'",
+                              (time.strftime("%Y-%m-%d %H:%M:%S"), int(id))).rowcount
+        finally:
+            c.close()
+    if not n:
+        return dict(ok=False, mensaje="Ese aviso no existe o ya estaba atendido.")
+    return dict(ok=True, mensaje="Aviso marcado como atendido.")
+
+
+def contar_incidentes_abiertos() -> int:
+    return int(_q("SELECT COUNT(*) AS n FROM incidentes WHERE estado = 'abierto'")["n"].iloc[0])
 
 
 # ---------------------------------------------------------------- capa de decisión (contrato de la entrega final)

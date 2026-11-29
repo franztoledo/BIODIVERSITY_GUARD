@@ -209,6 +209,29 @@ class Conexion:
         cruda.close()
 
 
+# ---------------------------------------------------------------- incidentes reportados desde el dashboard
+# Tabla aparte, fuera de TABLAS: no se copia desde la semilla, no la borra borrar_tablas() y no interviene en alertas ni KPI.
+CANDADO_INCIDENTES = 727_3002   # candado de PostgreSQL para crear la tabla y para respetar el tope de abiertos
+
+
+def esquema_incidentes(motor="sqlite"):
+    """Sentencia que crea la tabla de incidentes. Las fechas son texto 'AAAA-MM-DD HH:MM:SS', como en las demás tablas."""
+    pg = motor == "postgres"
+    texto = 'TEXT COLLATE "C"' if pg else "TEXT"
+    ident = "BIGSERIAL PRIMARY KEY" if pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    return (f"CREATE TABLE IF NOT EXISTS incidentes (id {ident}, creado_en {texto} NOT NULL, municipio_norm {texto} NOT NULL, "
+            f"uf {texto} NOT NULL, tipo {texto} NOT NULL, nota {texto}, "
+            f"estado {texto} NOT NULL CHECK (estado IN ('abierto', 'atendido')), atendido_en {texto}, semana_referencia {texto})")
+
+
+def crear_tabla_incidentes(conn):
+    """Crea la tabla si no existe. Se puede llamar muchas veces."""
+    with conn.transaccion():
+        if conn.motor == "postgres":
+            conn.execute("SELECT pg_advisory_xact_lock(?)", (CANDADO_INCIDENTES,))
+        conn.execute(esquema_incidentes(conn.motor))
+
+
 def preparar_postgres_de_prueba():
     """Para las pruebas: si hay DATABASE_URL, exige que sea un servidor local y borra las tablas. Devuelve la URL o None (SQLite)."""
     url = url_postgres()

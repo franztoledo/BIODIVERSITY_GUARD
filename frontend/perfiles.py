@@ -13,13 +13,16 @@ PAGINAS = {
     "detalle_tecnico": ("detalle_tecnico", "Detalle técnico", ":material/build:", "detalle-tecnico"),
     "datos": ("datos", "Datos y carga", ":material/upload_file:", "datos"),
     "ayuda": ("ayuda", "Ayuda", ":material/help:", "ayuda"),
+    "resumen": ("resumen", "Resumen semanal y mensual", ":material/calendar_month:", "resumen"),
+    "buscar_municipio": ("buscar_municipio", "Buscar municipio", ":material/search:", "buscar-municipio"),
+    "incidentes": ("incidentes", "Reportar un incidente", ":material/campaign:", "incidentes"),
 }
 
 PERFILES = {
-    "Operativo": {"descripcion": "Monitoreo diario: ver alertas, actuar y cargar la semana.",
-                  "paginas": ["inicio", "mapa_alertas", "que_hacer", "datos", "ayuda"]},
-    "Gestión": {"descripcion": "Seguimiento: situación, indicadores y plan de acción.",
-                "paginas": ["inicio", "indicadores", "que_hacer", "ayuda"]},
+    "Operativo": {"descripcion": "Monitoreo diario: ver alertas, actuar, avisar incidentes y cargar la semana.",
+                  "paginas": ["inicio", "mapa_alertas", "que_hacer", "incidentes", "datos", "ayuda"]},
+    "Gestión": {"descripcion": "Seguimiento: situación, resumen por periodo, municipios, indicadores y plan de acción.",
+                "paginas": ["inicio", "resumen", "buscar_municipio", "indicadores", "que_hacer", "ayuda"]},
     "Técnico": {"descripcion": "Revisión del modelo: confianza, métricas y datos.",
                 "paginas": ["confianza", "modelo_aceptable", "indicadores", "detalle_tecnico", "datos", "ayuda"]},
 }

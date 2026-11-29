@@ -1,4 +1,5 @@
 """Inicio: qué pasa esta semana y a quién atender primero."""
+import logging
 from html import escape
 
 import numpy as np
@@ -8,6 +9,7 @@ import streamlit as st
 import estilos as E
 import paginas as P
 import textos as T
+import textos_t2 as T2
 
 # Se muestra al pasar por el signo de pregunta; aquí sí van los términos técnicos.
 AYUDA_SEMAFORO = ("Lo deciden el nivel de focos (nivel_focos), los municipios en alerta frente a la capacidad de atención "
@@ -188,15 +190,31 @@ def _atender_primero(sv, semana):
             st.markdown(f"**{r.prioridad}. {r.municipio} ({r.uf}).** {r.por_que}")
 
 
+def _linea_incidentes(sv):
+    """Una línea con los avisos sin atender, solo si el perfil tiene la página «Reportar un incidente» en su menú."""
+    if not P.en_menu(T2.PAGINA_INCIDENTES):
+        return
+    try:
+        n = sv.contar_incidentes_abiertos()
+    except Exception:  # noqa: BLE001  Inicio no debe fallar por los avisos
+        logging.getLogger(__name__).exception("No se pudieron contar los incidentes")
+        return
+    if n and st.button((T2.IC["inicio_uno"] if n == 1 else T2.IC["inicio_varios"]).format(n=n), type="tertiary",
+                       key="ir_incidentes", icon=":material/campaign:"):
+        st.session_state[P.CLAVE_PAGINA] = T2.PAGINA_INCIDENTES
+        st.rerun()
+
+
 def mostrar(sv, semana):
     version = st.session_state.get("version_datos", "")
-    r = P.resumen(sv, sv.__name__, semana, version)
+    r = P.resumen_de_semana(sv, sv.__name__, semana, version)
     kpis = {k["id"]: k for k in sv.resumen_kpis(r.get("semana", semana))}
 
     st.markdown(f"<div class='bg-titular'>{escape(r['titular'])}</div>", unsafe_allow_html=True)
     texto_cambio = (r.get("cambio_vs_semana_anterior") or {}).get("texto", "")
     st.markdown(f"<div class='bg-sub'>{escape(E.semana_simple(r.get('semana', semana)))}. {escape(texto_cambio)}</div>",
                 unsafe_allow_html=True)
+    _linea_incidentes(sv)
 
     con_banner = banner_capacidad(sv, kpis, r)
 
